@@ -193,3 +193,84 @@ export function createLicensePlateTexture(plate: string, isEV = false): THREE.Ca
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+export function createGateCounterCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 360;
+  return canvas;
+}
+
+/**
+ * Draws the LED-style "GATE COUNTER" board shown next to the Entrance gate.
+ * `highlight` briefly lights up the column that just changed.
+ */
+export function drawGateCounterBoard(
+  canvas: HTMLCanvasElement,
+  data: { entered: number; exited: number; inside: number },
+  highlight: 'IN' | 'OUT' | null = null
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Panel body
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.roundRect(6, 6, w - 12, h - 12, 26);
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#2563eb';
+  ctx.stroke();
+
+  // Header
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 40px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GATE COUNTER', 36, 54);
+
+  ctx.fillStyle = '#22c55e';
+  ctx.beginPath();
+  ctx.arc(w - 112, 54, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#86efac';
+  ctx.font = '700 26px Inter, system-ui, sans-serif';
+  ctx.fillText('LIVE', w - 94, 55);
+
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.fillRect(30, 92, w - 60, 3);
+
+  // Columns: MASUK · KELUAR · DI DALAM
+  const columns: { key: 'IN' | 'OUT' | 'INSIDE'; label: string; value: number; color: string; glow: string }[] = [
+    { key: 'IN', label: 'MASUK', value: data.entered, color: '#4ade80', glow: 'rgba(74, 222, 128, 0.18)' },
+    { key: 'OUT', label: 'KELUAR', value: data.exited, color: '#f87171', glow: 'rgba(248, 113, 113, 0.18)' },
+    { key: 'INSIDE', label: 'DI DALAM', value: data.inside, color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.18)' },
+  ];
+  const colW = (w - 60) / columns.length;
+  columns.forEach((col, i) => {
+    const x0 = 30 + i * colW;
+    const cx = x0 + colW / 2;
+
+    if (highlight === col.key || (highlight && col.key === 'INSIDE')) {
+      ctx.fillStyle = col.glow;
+      ctx.beginPath();
+      ctx.roundRect(x0 + 8, 108, colW - 16, h - 132, 18);
+      ctx.fill();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = col.color;
+    ctx.font = '800 30px Inter, system-ui, sans-serif';
+    ctx.fillText(col.label, cx, 140);
+
+    ctx.font = "700 112px 'JetBrains Mono', ui-monospace, monospace";
+    ctx.fillText(String(col.value), cx, 246);
+
+    if (i > 0) {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.fillRect(x0, 118, 2, h - 150);
+    }
+  });
+}

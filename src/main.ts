@@ -6,6 +6,7 @@ import { SmartParkingScene, CarPhase } from './scene/parkingScene';
 import { AppDashboard } from './ui/appDashboard';
 import { LayerPanel } from './ui/layerPanel';
 import { CarAndScannerHud } from './ui/carAndScannerHud';
+import { GateCounterHud } from './ui/gateCounterHud';
 import { LayerId } from './types';
 
 interface CameraPreset {
@@ -82,6 +83,8 @@ async function bootstrap(): Promise<void> {
     onDeselectCar: () => parkingScene.selectCar(null),
   });
 
+  const gateCounter = new GateCounterHud();
+
   const dashboard = new AppDashboard({
     onSpeedChange: (v) => parkingScene.setSpeedMultiplier(v),
     onSunChange: (v) => parkingScene.setSunIntensity(v),
@@ -121,6 +124,9 @@ async function bootstrap(): Promise<void> {
     },
     onQueueCountChange: (count) => {
       layerPanel?.setQueueCount(count);
+    },
+    onGateCounterChange: (snapshot) => {
+      gateCounter.update(snapshot);
     },
   });
 

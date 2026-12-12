@@ -3,12 +3,16 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createCarMesh, CarMeshHandle } from './carFactory';
 import {
   createBarrierStripeTexture,
+  createGateCounterCanvas,
   createLightningSpriteTexture,
+  drawGateCounterBoard,
   createSignTexture,
   createSolarPanelTexture,
   createWifiIconTexture,
 } from './textures';
 import {
+  GateCounterEvent,
+  GateCounterSnapshot,
   LayerId,
   ParkedCarInfo,
   PlateScanEvent,
@@ -215,6 +219,7 @@ export interface SceneCallbacks {
   onPlateScan: (event: PlateScanEvent) => void;
   onSelectedCarUpdate: (car: ParkedCarInfo | null) => void;
   onQueueCountChange: (count: number) => void;
+  onGateCounterChange: (snapshot: GateCounterSnapshot) => void;
 }
 
 export type CarPhase = 'ready' | 'driving_in' | 'parked' | 'driving_out' | 'exited';
@@ -262,6 +267,16 @@ export class SmartParkingScene {
   private wasInEntApproach = false;
   private wasInExitApproach = false;
   private manualGateOverride = false;
+
+  // Gate entry/exit vehicle counter (counted when a car fully clears the gate sensor zone)
+  private gateEnteredCount = 0;
+  private gateExitedCount = 0;
+  private gateBaselineInside = 0;
+  private gateLastEvent: GateCounterEvent | null = null;
+  private counterBoardCanvas!: HTMLCanvasElement;
+  private counterBoardTexture!: THREE.CanvasTexture;
+  private counterFlash: 'IN' | 'OUT' | null = null;
+  private counterFlashTimer = 0;
 
   // IoT Sensors & Gateway
   private sensorNodes: { pos: THREE.Vector3; ledMat: THREE.MeshStandardMaterial }[] = [];
@@ -349,8 +364,13 @@ export class SmartParkingScene {
     this.buildHeroCar();
     this.buildSelectionRing();
     this.buildDebugWireframe();
+    this.gateBaselineInside = this.computeBaselineInside();
     this.ensureUnlimitedQueue(true);
     this.emitTelemetry();
+    this.emitGateCounter();
+
+    // Redraw the 3D counter board once web fonts are ready (canvas falls back to system fonts before that)
+    document.fonts?.ready.then(() => this.redrawCounterBoard());
   }
 
   private setupLights(): void {
@@ -610,6 +630,8 @@ export class SmartParkingScene {
     this.entranceScanBeam = createAnprScanner(-13, -12.9, 0x38bdf8);
     this.exitScanBeam = createAnprScanner(-3, 12.6, 0xf87171);
 
+    this.buildGateCounterBoard(postMat);
+
     // Rapier Gate Passage Zone Sensors (open on approach, close IMMEDIATELY once rear bumper clears gate!)
     // Entrance Gate is at Z = -11.0; Zone covers Z = -14.1 .. -10.7
     this.entranceApproachSensor = this.world.createCollider(
@@ -619,6 +641,107 @@ export class SmartParkingScene {
     this.exitApproachSensor = this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(1.8, 0.8, 1.75).setTranslation(-3, 0.6, 13.05).setSensor(true)
     );
+  }
+
+  // LED "GATE COUNTER" board standing beside the Entrance gate (readable from both sides)
+  private buildGateCounterBoard(postMat: THREE.Material): void {
+    const board = new THREE.Group();
+    board.position.set(-17.7, 0, -11.4);
+
+    for (const px of [-1.15, 1.15]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.55, 10), postMat);
+      post.position.set(px, 1.275, 0);
+      post.castShadow = true;
+      board.add(post);
+    }
+
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(2.75, 1.6, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 })
+    );
+    housing.position.set(0, 2.35, 0);
+    housing.castShadow = true;
+    board.add(housing);
+
+    this.counterBoardCanvas = createGateCounterCanvas();
+    this.counterBoardTexture = new THREE.CanvasTexture(this.counterBoardCanvas);
+    this.counterBoardTexture.colorSpace = THREE.SRGBColorSpace;
+    this.counterBoardTexture.anisotropy = 4;
+    this.redrawCounterBoard();
+
+    const screenMat = new THREE.MeshBasicMaterial({ map: this.counterBoardTexture });
+    const screenGeo = new THREE.PlaneGeometry(2.6, 1.4625);
+
+    // Front face looks toward approaching cars (-Z), back face toward the lot (+Z)
+    const front = new THREE.Mesh(screenGeo, screenMat);
+    front.rotation.y = Math.PI;
+    front.position.set(0, 2.35, -0.075);
+    const back = new THREE.Mesh(screenGeo, screenMat);
+    back.position.set(0, 2.35, 0.075);
+    board.add(front, back);
+
+    this.layerGroups.gate.add(board);
+  }
+
+  private computeBaselineInside(): number {
+    const parkedInSlots = SLOT_CONFIGS.filter((c) => c.initiallyOccupied).length;
+    return parkedInSlots + this.evBays.length;
+  }
+
+  private getGateCounterSnapshot(): GateCounterSnapshot {
+    return {
+      entered: this.gateEnteredCount,
+      exited: this.gateExitedCount,
+      inside: Math.max(0, this.gateBaselineInside + this.gateEnteredCount - this.gateExitedCount),
+      lastEvent: this.gateLastEvent ? { ...this.gateLastEvent } : null,
+    };
+  }
+
+  private redrawCounterBoard(): void {
+    if (!this.counterBoardCanvas) return;
+    const snap = this.getGateCounterSnapshot();
+    drawGateCounterBoard(this.counterBoardCanvas, snap, this.counterFlash);
+    this.counterBoardTexture.needsUpdate = true;
+  }
+
+  private emitGateCounter(): void {
+    this.redrawCounterBoard();
+    this.callbacks.onGateCounterChange(this.getGateCounterSnapshot());
+  }
+
+  private recordGatePass(direction: 'IN' | 'OUT', plate: string): void {
+    if (direction === 'IN') this.gateEnteredCount++;
+    else this.gateExitedCount++;
+    this.gateLastEvent = { direction, plate, timestamp: this.formatNowTime() };
+    this.counterFlash = direction;
+    this.counterFlashTimer = 0.9;
+    this.emitGateCounter();
+
+    const snap = this.getGateCounterSnapshot();
+    this.callbacks.onLogEvent(
+      direction === 'IN'
+        ? `Gate Counter: MASUK +1 (${plate}) · Total masuk ${snap.entered} · Di dalam ${snap.inside}`
+        : `Gate Counter: KELUAR +1 (${plate}) · Total keluar ${snap.exited} · Di dalam ${snap.inside}`
+    );
+  }
+
+  private resetGateCounter(): void {
+    this.gateEnteredCount = 0;
+    this.gateExitedCount = 0;
+    this.gateLastEvent = null;
+    this.counterFlash = null;
+    this.counterFlashTimer = 0;
+    this.gateBaselineInside = this.computeBaselineInside();
+    this.emitGateCounter();
+  }
+
+  private updateGateCounterFlash(dt: number): void {
+    if (this.counterFlashTimer <= 0) return;
+    this.counterFlashTimer = Math.max(0, this.counterFlashTimer - dt);
+    if (this.counterFlashTimer === 0) {
+      this.counterFlash = null;
+      this.redrawCounterBoard();
+    }
   }
 
   private buildSlots(): void {
@@ -1819,6 +1942,7 @@ export class SmartParkingScene {
     this.ensureUnlimitedQueue(true);
     this.notifyQueueCount();
     this.emitTelemetry();
+    this.resetGateCounter();
     this.callbacks.onLogEvent('Simulasi direset · 10 Available · 4 Occupied');
   }
 
@@ -1942,6 +2066,7 @@ export class SmartParkingScene {
     this.updateEvCharging(dtRaw);
     this.updateSolarSunlight(dtRaw);
     this.updateCarTimersAndScanners(dtRaw);
+    this.updateGateCounterFlash(dtRaw);
 
     this.ambientPingTimer += dtRaw;
     if (this.ambientPingTimer > 3.2) {
@@ -2089,6 +2214,7 @@ export class SmartParkingScene {
         this.entranceGateOpen = false;
       }
       this.callbacks.onLogEvent('Mobil melewati ENTRANCE · Palang Gate langsung TERTUTUP');
+      this.recordGatePass('IN', this.carRecords.get('hero')?.info.plate ?? 'B 7742 IOT');
       if (!this.hasAutoSpawnedQueueAfterFirst) {
         this.hasAutoSpawnedQueueAfterFirst = true;
         this.addQueueCar(undefined, false);
@@ -2125,6 +2251,7 @@ export class SmartParkingScene {
     if (!inExtZone && this.wasInExitApproach && this.carPhase === 'driving_out') {
       this.exitGateOpen = false;
       this.callbacks.onLogEvent('Mobil melewati EXIT · Palang Exit langsung TERTUTUP');
+      this.recordGatePass('OUT', this.carRecords.get('hero')?.info.plate ?? 'B 7742 IOT');
     }
     this.wasInExitApproach = inExtZone;
 
@@ -2200,6 +2327,7 @@ export class SmartParkingScene {
       if (!inExt && ec.wasInExitApp) {
         this.exitGateOpen = false;
         this.callbacks.onLogEvent(`Mobil ${ec.slotId} melewati EXIT · Palang Exit langsung TERTUTUP`);
+        this.recordGatePass('OUT', this.carRecords.get(ec.carId)?.info.plate ?? ec.slotId);
       }
       ec.wasInExitApp = inExt;
     }
@@ -2238,6 +2366,7 @@ export class SmartParkingScene {
         this.callbacks.onLogEvent(
           `Antrian ${inc.plate} melewati ENTRANCE · Palang Gate langsung TERTUTUP`
         );
+        this.recordGatePass('IN', inc.plate);
       }
       inc.wasInEntApp = inApp;
 
