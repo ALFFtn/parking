@@ -79,8 +79,8 @@ const BOM: BomGroup[] = [
         spec: 'Sensor jarak LiDAR ToF (jangkauan ±12 m, UART) atau radar 24 GHz, ESP32, MQTT via Wi-Fi',
       },
       {
-        name: 'Papan LED penghitung kendaraan',
-        fn: 'Menampilkan jumlah masuk, keluar, dan di dalam',
+        name: 'Papan LED info slot kosong',
+        fn: 'Menampilkan jumlah slot kosong per zona untuk pengemudi di ENTRANCE, atau PENUH',
         qty: '1 unit (dua sisi)',
         spec: 'Panel LED outdoor P4/P5 RGB, kontroler HUB75 (ESP32 atau kontroler LED khusus), IP65',
       },
@@ -276,6 +276,7 @@ const TOPICS: { topic: string; payload: string }[] = [
   { topic: 'parking/slot/A6/status', payload: '{"occupied": true, "ts": 1765555200}' },
   { topic: 'parking/gate/entrance/event', payload: '{"dir": "IN", "plate": "B 7742 IOT"}' },
   { topic: 'parking/gate/counter', payload: '{"in": 12, "out": 9, "inside": 9}' },
+  { topic: 'parking/sign/entrance', payload: '{"free": 10, "total": 14, "zoneA": 6, "zoneB": 4, "ev": 0}' },
   { topic: 'parking/ev/1/session', payload: '{"kwh": 12.0, "soc": 64}' },
   { topic: 'parking/solar/power', payload: '{"kw": 2.5, "irr": 667}' },
 ];
@@ -289,7 +290,7 @@ const ARCH_LAYERS: { title: string; tone: BomGroup['tone']; items: string[] }[] 
   { title: 'Kendali Lokal', tone: 'green', items: ['Node slot ESP32-C3', 'Gate controller ESP32-S3', 'Kontroler papan LED'] },
   { title: 'IoT Gateway', tone: 'indigo', items: ['Raspberry Pi 5', 'Broker MQTT lokal', 'Buffer offline'] },
   { title: 'Server / Cloud', tone: 'amber', items: ['API & database', 'Engine LPR', 'Billing & OCPP'] },
-  { title: 'Aplikasi', tone: 'teal', items: ['Dashboard operator', 'Smart Park IoT App', 'Papan LED counter'] },
+  { title: 'Aplikasi', tone: 'teal', items: ['Dashboard operator', 'Smart Park IoT App', 'Papan LED slot kosong'] },
 ];
 
 const FLOWS: { title: string; icon: string; steps: string[] }[] = [
@@ -310,7 +311,7 @@ const FLOWS: { title: string; icon: string; steps: string[] }[] = [
       'Sensor slot mendeteksi mobil selama ±3 detik (debounce).',
       'Node slot mengubah lampu dari hijau ke merah.',
       'Status dikirim lewat MQTT ke gateway, lalu ke cloud.',
-      'Dashboard dan aplikasi memperbarui jumlah slot kosong secara realtime.',
+      'Dashboard, aplikasi, dan papan LED di ENTRANCE memperbarui jumlah slot kosong secara realtime.',
     ],
   },
   {

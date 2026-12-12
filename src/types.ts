@@ -111,6 +111,16 @@ export function solarOutputKw(sunIntensity: number): number {
   return Number((SOLAR_ARRAY_KWP * irr * SOLAR_SYSTEM_DERATE).toFixed(1));
 }
 
+/** Free parking spaces shown to drivers on the Entrance gate board */
+export interface SlotAvailability {
+  available: number;
+  total: number;
+  zoneAAvail: number;
+  zoneBAvail: number;
+  evAvail: number;
+  evTotal: number;
+}
+
 export function calculateParkingFee(
   totalSeconds: number,
   isEV = false,
