@@ -683,6 +683,10 @@ export class SmartParkingScene {
     this.layerGroups.gate.add(board);
   }
 
+  private exitSensorPos(): THREE.Vector3 {
+    return this.sensorNodes[1]?.pos ?? new THREE.Vector3(0.5, 1.35, 14.5);
+  }
+
   private computeBaselineInside(): number {
     const parkedInSlots = SLOT_CONFIGS.filter((c) => c.initiallyOccupied).length;
     return parkedInSlots + this.evBays.length;
@@ -917,8 +921,10 @@ export class SmartParkingScene {
       });
     };
 
+    // Index 0: Entrance gate sensor · Index 1: Exit gate sensor (mirrors the entrance layout,
+    // right of the barrier and behind the ANPR camera so it never blocks the lane)
     createSensorTower(-9.5, -11.0, 'IOT SENSOR');
-    createSensorTower(15.6, -8.5, 'IOT SENSOR');
+    createSensorTower(0.5, 14.5, 'IOT SENSOR');
   }
 
   private buildGatewayAndAppLink(): void {
@@ -2227,6 +2233,7 @@ export class SmartParkingScene {
       this.carPhase === 'driving_out' &&
       this.world.intersectionPair(this.heroCarCollider, this.exitApproachSensor);
     if (inExtZone && !this.wasInExitApproach) {
+      this.spawnWifiPing(this.exitSensorPos(), 0xf87171);
       this.exitGateOpen = true;
       this.exitScanTimer = 1.65;
       const heroRec = this.carRecords.get('hero');
@@ -2300,6 +2307,7 @@ export class SmartParkingScene {
     for (const ec of this.activeExitCars) {
       const inExt = this.world.intersectionPair(ec.collider, this.exitApproachSensor);
       if (inExt && !ec.wasInExitApp) {
+        this.spawnWifiPing(this.exitSensorPos(), 0xf87171);
         this.exitGateOpen = true;
         this.exitScanTimer = 1.65;
         const rec = this.carRecords.get(ec.carId);
