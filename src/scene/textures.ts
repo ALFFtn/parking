@@ -194,7 +194,7 @@ export function createLicensePlateTexture(plate: string, isEV = false): THREE.Ca
   return tex;
 }
 
-export function createGateCounterCanvas(): HTMLCanvasElement {
+export function createGateBoardCanvas(): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
   canvas.height = 360;
@@ -202,17 +202,27 @@ export function createGateCounterCanvas(): HTMLCanvasElement {
 }
 
 /**
- * Draws the LED-style "GATE COUNTER" board shown next to the Entrance gate.
- * `highlight` briefly lights up the column that just changed.
+ * Draws the driver-facing LED board at the Entrance gate: how many parking slots are free,
+ * with a per-zone breakdown, or a PENUH (full) state when none are left.
+ * `highlight` briefly lights up the main number right after it changes.
  */
-export function drawGateCounterBoard(
+export function drawSlotAvailabilityBoard(
   canvas: HTMLCanvasElement,
-  data: { entered: number; exited: number; inside: number },
-  highlight: 'IN' | 'OUT' | null = null
+  data: {
+    available: number;
+    total: number;
+    zoneAAvail: number;
+    zoneBAvail: number;
+    evAvail: number;
+    evTotal: number;
+  },
+  highlight = false
 ): void {
   const ctx = canvas.getContext('2d')!;
   const w = canvas.width;
   const h = canvas.height;
+  const full = data.available <= 0;
+  const accent = full ? '#f87171' : '#4ade80';
   ctx.clearRect(0, 0, w, h);
 
   // Panel body
@@ -221,56 +231,80 @@ export function drawGateCounterBoard(
   ctx.roundRect(6, 6, w - 12, h - 12, 26);
   ctx.fill();
   ctx.lineWidth = 8;
-  ctx.strokeStyle = '#2563eb';
+  ctx.strokeStyle = full ? '#dc2626' : '#2563eb';
   ctx.stroke();
 
   // Header
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 40px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('GATE COUNTER', 36, 54);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 38px Inter, system-ui, sans-serif';
+  ctx.fillText('SLOT PARKIR', 36, 52);
 
   ctx.fillStyle = '#22c55e';
   ctx.beginPath();
-  ctx.arc(w - 112, 54, 9, 0, Math.PI * 2);
+  ctx.arc(w - 112, 52, 9, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#86efac';
   ctx.font = '700 26px Inter, system-ui, sans-serif';
-  ctx.fillText('LIVE', w - 94, 55);
+  ctx.fillText('LIVE', w - 94, 53);
 
   ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
-  ctx.fillRect(30, 92, w - 60, 3);
+  ctx.fillRect(30, 88, w - 60, 3);
 
-  // Columns: MASUK · KELUAR · DI DALAM
-  const columns: { key: 'IN' | 'OUT' | 'INSIDE'; label: string; value: number; color: string; glow: string }[] = [
-    { key: 'IN', label: 'MASUK', value: data.entered, color: '#4ade80', glow: 'rgba(74, 222, 128, 0.18)' },
-    { key: 'OUT', label: 'KELUAR', value: data.exited, color: '#f87171', glow: 'rgba(248, 113, 113, 0.18)' },
-    { key: 'INSIDE', label: 'DI DALAM', value: data.inside, color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.18)' },
-  ];
-  const colW = (w - 60) / columns.length;
-  columns.forEach((col, i) => {
-    const x0 = 30 + i * colW;
-    const cx = x0 + colW / 2;
+  // Main figure: free slots, or PENUH
+  if (highlight) {
+    ctx.fillStyle = full ? 'rgba(248, 113, 113, 0.16)' : 'rgba(74, 222, 128, 0.16)';
+    ctx.beginPath();
+    ctx.roundRect(30, 102, w - 60, 150, 18);
+    ctx.fill();
+  }
 
-    if (highlight === col.key || (highlight && col.key === 'INSIDE')) {
-      ctx.fillStyle = col.glow;
-      ctx.beginPath();
-      ctx.roundRect(x0 + 8, 108, colW - 16, h - 132, 18);
-      ctx.fill();
-    }
-
+  if (full) {
     ctx.textAlign = 'center';
-    ctx.fillStyle = col.color;
-    ctx.font = '800 30px Inter, system-ui, sans-serif';
-    ctx.fillText(col.label, cx, 140);
+    ctx.fillStyle = accent;
+    ctx.font = '800 104px Inter, system-ui, sans-serif';
+    ctx.fillText('PENUH', w / 2, 166);
+    ctx.fillStyle = '#fecaca';
+    ctx.font = '700 26px Inter, system-ui, sans-serif';
+    ctx.fillText('Tidak ada slot kosong', w / 2, 230);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = accent;
+    ctx.font = "700 128px 'JetBrains Mono', ui-monospace, monospace";
+    ctx.fillText(String(data.available), 290, 180);
 
-    ctx.font = "700 112px 'JetBrains Mono', ui-monospace, monospace";
-    ctx.fillText(String(col.value), cx, 246);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 40px Inter, system-ui, sans-serif';
+    ctx.fillText('SLOT KOSONG', 318, 152);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 28px Inter, system-ui, sans-serif';
+    ctx.fillText(`dari ${data.total} slot`, 318, 204);
+  }
 
-    if (i > 0) {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.fillRect(x0, 118, 2, h - 150);
-    }
+  // Breakdown row: Zona A · Zona B · EV
+  const chips: { label: string; value: number; color: string }[] = [
+    { label: 'ZONA A', value: data.zoneAAvail, color: '#4ade80' },
+    { label: 'ZONA B', value: data.zoneBAvail, color: '#4ade80' },
+    { label: 'EV', value: data.evAvail, color: '#2dd4bf' },
+  ];
+  const chipW = (w - 60 - 2 * 14) / chips.length;
+  chips.forEach((chip, i) => {
+    const x0 = 30 + i * (chipW + 14);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(x0, 268, chipW, 62, 14);
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 24px Inter, system-ui, sans-serif';
+    ctx.fillText(chip.label, x0 + 16, 300);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = chip.value > 0 ? chip.color : '#f87171';
+    ctx.font = "700 36px 'JetBrains Mono', ui-monospace, monospace";
+    ctx.fillText(String(chip.value), x0 + chipW - 16, 301);
   });
 }

@@ -3,9 +3,9 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { createCarMesh, CarMeshHandle } from './carFactory';
 import {
   createBarrierStripeTexture,
-  createGateCounterCanvas,
+  createGateBoardCanvas,
   createLightningSpriteTexture,
-  drawGateCounterBoard,
+  drawSlotAvailabilityBoard,
   createSignTexture,
   createSolarPanelTexture,
   createWifiIconTexture,
@@ -15,6 +15,7 @@ import {
   GateCounterSnapshot,
   LayerId,
   ParkedCarInfo,
+  SlotAvailability,
   PlateScanEvent,
   SlotConfig,
   SlotRuntimeState,
@@ -275,10 +276,12 @@ export class SmartParkingScene {
   private gateExitedCount = 0;
   private gateBaselineInside = 0;
   private gateLastEvent: GateCounterEvent | null = null;
-  private counterBoardCanvas!: HTMLCanvasElement;
-  private counterBoardTexture!: THREE.CanvasTexture;
-  private counterFlash: 'IN' | 'OUT' | null = null;
-  private counterFlashTimer = 0;
+
+  // Driver-facing LED board at the Entrance gate: free slots, updated from real slot occupancy
+  private slotBoardCanvas!: HTMLCanvasElement;
+  private slotBoardTexture!: THREE.CanvasTexture;
+  private slotBoardData: SlotAvailability | null = null;
+  private slotBoardFlashTimer = 0;
 
   // IoT Sensors & Gateway
   private sensorNodes: { pos: THREE.Vector3; ledMat: THREE.MeshStandardMaterial }[] = [];
@@ -371,8 +374,8 @@ export class SmartParkingScene {
     this.emitTelemetry();
     this.emitGateCounter();
 
-    // Redraw the 3D counter board once web fonts are ready (canvas falls back to system fonts before that)
-    document.fonts?.ready.then(() => this.redrawCounterBoard());
+    // Redraw the 3D slot board once web fonts are ready (canvas falls back to system fonts before that)
+    document.fonts?.ready.then(() => this.redrawSlotBoard());
   }
 
   private setupLights(): void {
@@ -632,7 +635,7 @@ export class SmartParkingScene {
     this.entranceScanBeam = createAnprScanner(-13, -12.9, 0x38bdf8);
     this.exitScanBeam = createAnprScanner(-3, 12.6, 0xf87171);
 
-    this.buildGateCounterBoard(postMat);
+    this.buildSlotAvailabilityBoard(postMat);
 
     // Rapier Gate Passage Zone Sensors (open on approach, close IMMEDIATELY once rear bumper clears gate!)
     // Entrance Gate is at Z = -11.0; Zone covers Z = -14.1 .. -10.7
@@ -645,8 +648,8 @@ export class SmartParkingScene {
     );
   }
 
-  // LED "GATE COUNTER" board standing beside the Entrance gate (readable from both sides)
-  private buildGateCounterBoard(postMat: THREE.Material): void {
+  // LED "SLOT KOSONG" board for drivers, standing beside the Entrance gate (readable from both sides)
+  private buildSlotAvailabilityBoard(postMat: THREE.Material): void {
     const board = new THREE.Group();
     board.position.set(-17.7, 0, -11.4);
 
@@ -665,13 +668,12 @@ export class SmartParkingScene {
     housing.castShadow = true;
     board.add(housing);
 
-    this.counterBoardCanvas = createGateCounterCanvas();
-    this.counterBoardTexture = new THREE.CanvasTexture(this.counterBoardCanvas);
-    this.counterBoardTexture.colorSpace = THREE.SRGBColorSpace;
-    this.counterBoardTexture.anisotropy = 4;
-    this.redrawCounterBoard();
+    this.slotBoardCanvas = createGateBoardCanvas();
+    this.slotBoardTexture = new THREE.CanvasTexture(this.slotBoardCanvas);
+    this.slotBoardTexture.colorSpace = THREE.SRGBColorSpace;
+    this.slotBoardTexture.anisotropy = 4;
 
-    const screenMat = new THREE.MeshBasicMaterial({ map: this.counterBoardTexture });
+    const screenMat = new THREE.MeshBasicMaterial({ map: this.slotBoardTexture });
     const screenGeo = new THREE.PlaneGeometry(2.6, 1.4625);
 
     // Front face looks toward approaching cars (-Z), back face toward the lot (+Z)
@@ -703,15 +705,33 @@ export class SmartParkingScene {
     };
   }
 
-  private redrawCounterBoard(): void {
-    if (!this.counterBoardCanvas) return;
-    const snap = this.getGateCounterSnapshot();
-    drawGateCounterBoard(this.counterBoardCanvas, snap, this.counterFlash);
-    this.counterBoardTexture.needsUpdate = true;
+  private redrawSlotBoard(): void {
+    if (!this.slotBoardCanvas || !this.slotBoardData) return;
+    drawSlotAvailabilityBoard(this.slotBoardCanvas, this.slotBoardData, this.slotBoardFlashTimer > 0);
+    this.slotBoardTexture.needsUpdate = true;
+  }
+
+  private updateSlotBoard(data: SlotAvailability): void {
+    const prev = this.slotBoardData;
+    const changed =
+      !prev ||
+      prev.available !== data.available ||
+      prev.zoneAAvail !== data.zoneAAvail ||
+      prev.zoneBAvail !== data.zoneBAvail ||
+      prev.evAvail !== data.evAvail;
+    if (!changed) return;
+    if (prev && prev.available !== data.available) this.slotBoardFlashTimer = 0.9;
+    this.slotBoardData = { ...data };
+    this.redrawSlotBoard();
+  }
+
+  private updateSlotBoardFlash(dt: number): void {
+    if (this.slotBoardFlashTimer <= 0) return;
+    this.slotBoardFlashTimer = Math.max(0, this.slotBoardFlashTimer - dt);
+    if (this.slotBoardFlashTimer === 0) this.redrawSlotBoard();
   }
 
   private emitGateCounter(): void {
-    this.redrawCounterBoard();
     this.callbacks.onGateCounterChange(this.getGateCounterSnapshot());
   }
 
@@ -719,8 +739,6 @@ export class SmartParkingScene {
     if (direction === 'IN') this.gateEnteredCount++;
     else this.gateExitedCount++;
     this.gateLastEvent = { direction, plate, timestamp: this.formatNowTime() };
-    this.counterFlash = direction;
-    this.counterFlashTimer = 0.9;
     this.emitGateCounter();
 
     const snap = this.getGateCounterSnapshot();
@@ -735,19 +753,8 @@ export class SmartParkingScene {
     this.gateEnteredCount = 0;
     this.gateExitedCount = 0;
     this.gateLastEvent = null;
-    this.counterFlash = null;
-    this.counterFlashTimer = 0;
     this.gateBaselineInside = this.computeBaselineInside();
     this.emitGateCounter();
-  }
-
-  private updateGateCounterFlash(dt: number): void {
-    if (this.counterFlashTimer <= 0) return;
-    this.counterFlashTimer = Math.max(0, this.counterFlashTimer - dt);
-    if (this.counterFlashTimer === 0) {
-      this.counterFlash = null;
-      this.redrawCounterBoard();
-    }
   }
 
   private buildSlots(): void {
@@ -2076,7 +2083,7 @@ export class SmartParkingScene {
     this.updateEvCharging(dtRaw);
     this.updateSolarSunlight(dtRaw);
     this.updateCarTimersAndScanners(dtRaw);
-    this.updateGateCounterFlash(dtRaw);
+    this.updateSlotBoardFlash(dtRaw);
 
     this.ambientPingTimer += dtRaw;
     if (this.ambientPingTimer > 3.2) {
@@ -2884,6 +2891,15 @@ export class SmartParkingScene {
     });
 
     const activeEvCount = this.evBays.filter((b) => b.occupied).length;
+
+    this.updateSlotBoard({
+      available: zoneAAvail + zoneBAvail,
+      total: this.slotVisuals.length,
+      zoneAAvail,
+      zoneBAvail,
+      evAvail: this.evBays.length - activeEvCount,
+      evTotal: this.evBays.length,
+    });
 
     this.callbacks.onTelemetryChange({
       totalAvailable: zoneAAvail + zoneBAvail,
