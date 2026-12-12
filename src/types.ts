@@ -90,6 +90,27 @@ export interface GateCounterSnapshot {
   lastEvent: GateCounterEvent | null;
 }
 
+/**
+ * Model daya surya yang konsisten dengan kanopi carport di simulasi:
+ * 8 panel x 550 Wp = 4,4 kWp. Daya = kWp x (iradiasi / 1000 W/m²) x rugi sistem.
+ * Slider "Solar Sunlight Intensity" 150% dianggap matahari terik (1000 W/m², kondisi STC),
+ * jadi 100% (bawaan) = ±667 W/m², kira-kira pagi menjelang siang.
+ */
+export const SOLAR_PANEL_COUNT = 8;
+export const SOLAR_PANEL_WP = 550;
+export const SOLAR_ARRAY_KWP = (SOLAR_PANEL_COUNT * SOLAR_PANEL_WP) / 1000; // 4,4 kWp
+export const SOLAR_SYSTEM_DERATE = 0.85; // suhu, debu, kabel, dan efisiensi inverter
+export const SOLAR_PEAK_INTENSITY = 1.5; // nilai slider yang setara 1000 W/m²
+
+export function solarIrradiance(sunIntensity: number): number {
+  return Math.round((Math.max(0, sunIntensity) / SOLAR_PEAK_INTENSITY) * 1000);
+}
+
+export function solarOutputKw(sunIntensity: number): number {
+  const irr = Math.min(1, Math.max(0, sunIntensity) / SOLAR_PEAK_INTENSITY);
+  return Number((SOLAR_ARRAY_KWP * irr * SOLAR_SYSTEM_DERATE).toFixed(1));
+}
+
 export function calculateParkingFee(
   totalSeconds: number,
   isEV = false,

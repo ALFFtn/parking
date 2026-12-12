@@ -1,4 +1,4 @@
-import { TelemetrySnapshot } from '../types';
+import { SOLAR_ARRAY_KWP, TelemetrySnapshot } from '../types';
 
 export interface AppSettingsHandlers {
   onSpeedChange: (val: number) => void;
@@ -164,7 +164,8 @@ export class AppDashboard {
     this.anaEv2Pct.textContent = `${data.evBatteries[1]}%`;
     this.anaEv2Bar.style.width = `${data.evBatteries[1]}%`;
 
-    const solarPct = Math.min(100, Math.round((data.solarKw / 25.8) * 100));
+    // Persentase terhadap kapasitas puncak array (4,4 kWp)
+    const solarPct = Math.min(100, Math.round((data.solarKw / SOLAR_ARRAY_KWP) * 100));
     this.anaSolarPct.textContent = `${solarPct}%`;
     this.anaSolarBar.style.width = `${solarPct}%`;
 

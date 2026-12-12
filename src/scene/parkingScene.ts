@@ -21,6 +21,8 @@ import {
   TelemetrySnapshot,
   calculateParkingFee,
   formatRupiah,
+  solarIrradiance,
+  solarOutputKw,
 } from '../types';
 
 export const SLOT_CONFIGS: SlotConfig[] = [
@@ -1715,7 +1717,9 @@ export class SmartParkingScene {
     this.sunIntensity = this.sunIntensity >= 1.35 ? 0.7 : 1.4;
     this.sunSweepTime = 0;
     this.emitTelemetry();
-    this.callbacks.onLogEvent(`Cahaya Matahari Solar Panel: ${(this.sunIntensity * 100).toFixed(0)}%`);
+    this.callbacks.onLogEvent(
+      `Cahaya Matahari Solar Panel: ${(this.sunIntensity * 100).toFixed(0)}% · ±${solarIrradiance(this.sunIntensity)} W/m² · ${solarOutputKw(this.sunIntensity)} kW`
+    );
   }
 
   public exitCarById(carId: string): void {
@@ -2890,7 +2894,7 @@ export class SmartParkingScene {
       zoneBOcc,
       evChargingCount: activeEvCount,
       evBatteries: [Math.round(this.evBatteries[0]), Math.round(this.evBatteries[1])],
-      solarKw: Number((18.4 * this.sunIntensity).toFixed(1)),
+      solarKw: solarOutputKw(this.sunIntensity),
       slots,
     });
   }

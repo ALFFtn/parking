@@ -1,4 +1,11 @@
 import { SLOT_CONFIGS } from '../scene/parkingScene';
+import {
+  SOLAR_ARRAY_KWP,
+  SOLAR_PANEL_COUNT,
+  SOLAR_PANEL_WP,
+  SOLAR_SYSTEM_DERATE,
+  solarOutputKw,
+} from '../types';
 
 /**
  * Halaman "Rancangan Sistem": rancangan versi nyata dari sistem parkir pintar yang
@@ -29,8 +36,9 @@ const ZONE_A = SLOT_CONFIGS.filter((s) => s.zone === 'A').length;
 const ZONE_B = SLOT_CONFIGS.filter((s) => s.zone === 'B').length;
 const GATE_COUNT = 2; // ENTRANCE + EXIT
 const EV_BAYS = 2;
-const SOLAR_PANELS = 8; // kanopi carport 2 baris x 4 kolom
-const PANEL_WP = 550;
+const SOLAR_PANELS = SOLAR_PANEL_COUNT; // kanopi carport 2 baris x 4 kolom
+const PANEL_WP = SOLAR_PANEL_WP;
+const idNum = (n: number, digits = 1): string => n.toFixed(digits).replace('.', ',');
 
 const BOM: BomGroup[] = [
   {
@@ -123,7 +131,7 @@ const BOM: BomGroup[] = [
     title: 'EV Charging & Solar Carport',
     icon: '⚡',
     tone: 'teal',
-    note: `Simulasi menampilkan daya surya sampai 18,4 kW. Dengan ${SOLAR_PANELS} panel ukuran nyata kapasitas puncaknya sekitar ${((SOLAR_PANELS * PANEL_WP) / 1000).toFixed(1).replace('.', ',')} kWp, jadi untuk ±18 kWp dibutuhkan sekitar 33–34 panel.`,
+    note: `Daya surya di simulasi dihitung dari ${SOLAR_PANELS} panel ini: ${idNum(SOLAR_ARRAY_KWP)} kWp × (iradiasi ÷ 1000 W/m²) × ${idNum(SOLAR_SYSTEM_DERATE, 2)} (faktor rugi sistem). Saat matahari terik (1000 W/m²) keluarannya ±${idNum(solarOutputKw(1.5))} kW, cukup untuk sebagian daya charger, sisanya dari PLN.`,
     items: [
       {
         name: 'EV charger AC',
@@ -135,7 +143,7 @@ const BOM: BomGroup[] = [
         name: 'Panel surya monokristalin',
         fn: 'Atap carport sekaligus sumber energi untuk charger',
         qty: `${SOLAR_PANELS} panel`,
-        spec: `±${PANEL_WP} Wp per panel, efisiensi ≥21%, total ±${((SOLAR_PANELS * PANEL_WP) / 1000).toFixed(1).replace('.', ',')} kWp`,
+        spec: `±${PANEL_WP} Wp per panel, efisiensi ≥21%, total ${idNum(SOLAR_ARRAY_KWP)} kWp`,
       },
       {
         name: 'Inverter on-grid / hibrida',
@@ -269,7 +277,7 @@ const TOPICS: { topic: string; payload: string }[] = [
   { topic: 'parking/gate/entrance/event', payload: '{"dir": "IN", "plate": "B 7742 IOT"}' },
   { topic: 'parking/gate/counter', payload: '{"in": 12, "out": 9, "inside": 9}' },
   { topic: 'parking/ev/1/session', payload: '{"kwh": 12.0, "soc": 64}' },
-  { topic: 'parking/solar/power', payload: '{"kw": 3.9}' },
+  { topic: 'parking/solar/power', payload: '{"kw": 2.5, "irr": 667}' },
 ];
 
 const ARCH_LAYERS: { title: string; tone: BomGroup['tone']; items: string[] }[] = [
@@ -494,7 +502,7 @@ export class DesignPage {
   }
 
   private render(): void {
-    const kwp = ((SOLAR_PANELS * PANEL_WP) / 1000).toFixed(1).replace('.', ',');
+    const kwp = idNum(SOLAR_ARRAY_KWP);
     this.body.innerHTML = `
       <section class="dp-hero">
         <div>
