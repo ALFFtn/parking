@@ -26,6 +26,21 @@
               <p>Three.js + Rapier3D Physics · Interactive Layer Control</p>
             </div>
           </div>
+          <div class="gate-counter-pill" id="gate-counter-pill" title="Penghitung kendaraan yang melewati palang ENTRANCE dan EXIT">
+            <span class="gc-title">🚧 Gate Counter</span>
+            <div class="gc-stat in">
+              <span>Masuk</span>
+              <strong class="mono" id="gc-hud-in">0</strong>
+            </div>
+            <div class="gc-stat out">
+              <span>Keluar</span>
+              <strong class="mono" id="gc-hud-out">0</strong>
+            </div>
+            <div class="gc-stat inside">
+              <span>Di Dalam</span>
+              <strong class="mono" id="gc-hud-inside">6</strong>
+            </div>
+          </div>
           <div class="camera-presets">
             <button class="chip-btn active" data-cam="iso" title="3D Isometric View">3D Iso</button>
             <button class="chip-btn" data-cam="top" title="Top-Down Diagram View">Top Map</button>
@@ -206,6 +221,28 @@
                   <div class="kpi-label teal-text">EV Charging</div>
                   <div class="kpi-value teal-text" id="val-ev">2</div>
                 </div>
+              </div>
+
+              <div class="monitoring-card gate-counter-card" id="gate-counter-card">
+                <div class="monitoring-header">
+                  <h3>Gate Counter</h3>
+                  <span class="live-badge">ENTRANCE · EXIT</span>
+                </div>
+                <div class="gc-grid">
+                  <div class="gc-box in">
+                    <span>Masuk</span>
+                    <strong class="mono" id="gc-app-in">0</strong>
+                  </div>
+                  <div class="gc-box out">
+                    <span>Keluar</span>
+                    <strong class="mono" id="gc-app-out">0</strong>
+                  </div>
+                  <div class="gc-box inside">
+                    <span>Di Dalam</span>
+                    <strong class="mono" id="gc-app-inside">6</strong>
+                  </div>
+                </div>
+                <div class="gc-last" id="gc-app-last">Belum ada kendaraan melewati gate</div>
               </div>
 
               <div class="monitoring-card">

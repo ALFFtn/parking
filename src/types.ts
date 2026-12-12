@@ -77,6 +77,19 @@ export interface PlateScanEvent {
   estimatedFee?: number;
 }
 
+export interface GateCounterEvent {
+  direction: 'IN' | 'OUT';
+  plate: string;
+  timestamp: string;
+}
+
+export interface GateCounterSnapshot {
+  entered: number; // kendaraan yang sudah melewati palang ENTRANCE
+  exited: number; // kendaraan yang sudah melewati palang EXIT
+  inside: number; // kendaraan di dalam area parkir saat ini
+  lastEvent: GateCounterEvent | null;
+}
+
 export function calculateParkingFee(
   totalSeconds: number,
   isEV = false,
