@@ -7,6 +7,7 @@ import { AppDashboard } from './ui/appDashboard';
 import { LayerPanel } from './ui/layerPanel';
 import { CarAndScannerHud } from './ui/carAndScannerHud';
 import { GateCounterHud } from './ui/gateCounterHud';
+import { DesignPage } from './ui/designPage';
 import { LayerId } from './types';
 
 interface CameraPreset {
@@ -38,6 +39,9 @@ const CAMERA_PRESETS: Record<string, CameraPreset> = {
 };
 
 async function bootstrap(): Promise<void> {
+  // Halaman rancangan tidak bergantung pada WebGL/Rapier, jadi disiapkan lebih dulu
+  new DesignPage();
+
   await RAPIER.init();
 
   const canvas = document.getElementById('three-canvas') as HTMLCanvasElement;
