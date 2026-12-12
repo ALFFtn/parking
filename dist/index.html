@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Parking 3D IoT Simulation — Three.js + Rapier</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="/assets/index-B-9e9N87.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CqgfyPaf.css">
+  </head>
+  <body>
+    <div id="app">
+      <!-- Left / Full 3D Viewport -->
+      <div id="viewport-container">
+        <canvas id="three-canvas"></canvas>
+
+        <!-- Top-Left Header & Quick Simulation Bar -->
+        <header class="hud-header">
+          <div class="brand-pill">
+            <span class="pulse-dot"></span>
+            <div>
+              <h1>Smart Parking 3D IoT</h1>
+              <p>Three.js + Rapier3D Physics · Interactive Layer Control</p>
+            </div>
+          </div>
+          <div class="camera-presets">
+            <button class="chip-btn active" data-cam="iso" title="3D Isometric View">3D Iso</button>
+            <button class="chip-btn" data-cam="top" title="Top-Down Diagram View">Top Map</button>
+            <button class="chip-btn" data-cam="entrance" title="Focus Entrance Gate">Gate</button>
+            <button class="chip-btn" data-cam="ev" title="Focus EV Charging">EV</button>
+            <button class="chip-btn" data-cam="solar" title="Focus Solar & Gateway">Solar</button>
+          </div>
+        </header>
+
+        <!-- Left Floating Panel: Layer Controls ("Gerakin Satu-Satu") -->
+        <aside class="layer-panel" id="layer-panel">
+          <div class="layer-panel-header">
+            <div>
+              <h2>Layer Controls</h2>
+              <span>Gerakkan &amp; uji setiap layer satu-satu</span>
+            </div>
+            <button class="icon-btn" id="btn-toggle-panel" title="Minimize / Expand">
+              <span id="panel-chevron">−</span>
+            </button>
+          </div>
+
+          <div class="layer-panel-body" id="layer-panel-body">
+            <div class="quick-actions">
+              <button class="primary-btn" id="btn-auto-demo">
+                ▶ Jalankan Simulasi Penuh
+              </button>
+              <button class="ghost-btn" id="btn-reset-all" title="Reset posisi mobil & slot">
+                ↺ Reset
+              </button>
+            </div>
+            <div class="queue-actions">
+              <button class="queue-btn" id="btn-add-queue">
+                ➕ Tambah Antrian
+              </button>
+              <button class="unlimited-btn active" id="btn-unlimited-toggle" title="Aktifkan/Matikan antrian mobil tanpa batas">
+                ♾ Unlimited: ON
+              </button>
+              <span class="queue-badge" id="queue-count-badge">Antrian: 3</span>
+            </div>
+
+            <div class="layer-list" id="layer-list">
+              <!-- Populated dynamically by LayerController -->
+            </div>
+          </div>
+        </aside>
+
+        <!-- Top-Right ANPR License Plate Scanner HUD -->
+        <section class="anpr-overlay" id="anpr-overlay">
+          <div class="anpr-header">
+            <span class="anpr-badge entrance" id="anpr-badge">📷 ANPR SCANNER · STANDBY</span>
+            <span class="anpr-conf mono" id="anpr-conf">OCR 99.4%</span>
+            <button class="anpr-close" id="btn-anpr-close" title="Tutup">×</button>
+          </div>
+          <div class="anpr-plate-stage" id="anpr-plate-stage">
+            <div class="anpr-scan-line" id="anpr-scan-line"></div>
+            <div class="id-plate" id="anpr-plate-box">
+              <div class="id-plate-num mono" id="anpr-plate-text">B 7742 IOT</div>
+              <div class="id-plate-exp mono" id="anpr-plate-exp">08 · 29</div>
+            </div>
+          </div>
+          <div class="anpr-meta">
+            <div class="anpr-meta-row">
+              <span>Gerbang / Arah</span>
+              <strong id="anpr-direction">ENTRANCE</strong>
+            </div>
+            <div class="anpr-meta-row">
+              <span>Kendaraan</span>
+              <strong id="anpr-vehicle">Sedan · Slot A6</strong>
+            </div>
+            <div class="anpr-meta-row">
+              <span>Waktu Scan</span>
+              <strong class="mono" id="anpr-time">--:--:--</strong>
+            </div>
+            <div class="anpr-meta-row hidden" id="anpr-fee-row">
+              <span>Durasi &amp; Tagihan</span>
+              <strong class="anpr-fee-val" id="anpr-fee-text">00j 00m · Rp 5.000</strong>
+            </div>
+          </div>
+        </section>
+
+        <!-- Bottom-Right Clicked Car Parking Ticket Inspector -->
+        <section class="car-inspector-card hidden" id="car-inspector-card">
+          <div class="ci-header">
+            <div class="ci-plate-mini mono" id="ci-plate">B 2481 KZA</div>
+            <span class="ci-slot-tag" id="ci-slot">Slot A7</span>
+            <button class="anpr-close" id="btn-ci-close" title="Tutup">×</button>
+          </div>
+          <div class="ci-sub" id="ci-vehicle-status">Sedan · Sedang Parkir</div>
+          <div class="ci-stats">
+            <div class="ci-stat-box">
+              <span>Jam Masuk</span>
+              <strong class="mono" id="ci-entry-time">19:32:10</strong>
+            </div>
+            <div class="ci-stat-box">
+              <span>Durasi Parkir</span>
+              <strong class="mono green-text" id="ci-duration">01j 25m 14d</strong>
+            </div>
+          </div>
+          <div class="ci-bill">
+            <div class="ci-bill-row">
+              <span>Tarif Parkir (<span id="ci-hours-billed">2 jam</span>)</span>
+              <strong id="ci-parking-fee">Rp 8.000</strong>
+            </div>
+            <div class="ci-bill-row hidden" id="ci-ev-fee-row">
+              <span>Biaya EV (<span id="ci-ev-kwh">12.0 kWh</span>)</span>
+              <strong class="teal-text" id="ci-ev-fee">Rp 30.000</strong>
+            </div>
+            <div class="ci-bill-total">
+              <span>Estimasi Bayar</span>
+              <strong id="ci-total-fee">Rp 8.000</strong>
+            </div>
+          </div>
+          <div class="ci-actions">
+            <button class="ghost-btn ci-btn" id="btn-ci-add-hour">⏩ Simulasi +1 Jam</button>
+            <button class="primary-btn ci-btn hidden" id="btn-ci-exit">↩ Keluar via EXIT</button>
+          </div>
+        </section>
+
+        <!-- Bottom Legend Bar (matching diagram) -->
+        <footer class="legend-bar">
+          <span class="legend-title">LEGEND:</span>
+          <span class="legend-item"><i class="dot green"></i> Green = Available</span>
+          <span class="legend-item"><i class="dot red"></i> Red = Occupied</span>
+          <span class="legend-item"><i class="dot cyan"></i> EV Charging</span>
+          <span class="legend-item"><i class="dot blue"></i> IoT Sensor</span>
+          <span class="legend-item"><i class="dot indigo"></i> IoT Gateway</span>
+          <span class="legend-item"><i class="dot amber"></i> Solar Panel</span>
+        </footer>
+      </div>
+
+      <!-- Right Side: Smart Park IoT App (Live Mobile Dashboard) -->
+      <aside class="iot-app-sidebar" id="iot-app-sidebar">
+        <div class="phone-frame" id="phone-frame">
+          <div class="phone-notch"></div>
+          <div class="phone-screen">
+            <div class="app-header">
+              <div class="app-status-bar">
+                <span class="mono" id="app-clock">20:41</span>
+                <span class="signal-pill" id="gateway-rx-badge">
+                  <span class="rx-dot"></span> GATEWAY LIVE
+                </span>
+              </div>
+              <h2>Smart Park IoT App</h2>
+            </div>
+
+            <!-- Main Content Area (switches between Home / Analytics / Settings) -->
+            <div class="app-tab-content" id="app-tab-home">
+              <div class="kpi-grid">
+                <div class="kpi-card" id="card-available">
+                  <div class="kpi-icon green-bg">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="3" y="5" width="18" height="14" rx="2" />
+                      <path d="M9 15V9h3.5a2 2 0 0 1 0 4H9" />
+                    </svg>
+                  </div>
+                  <div class="kpi-label green-text">Available Slots</div>
+                  <div class="kpi-value green-text" id="val-available">10</div>
+                </div>
+
+                <div class="kpi-card" id="card-occupied">
+                  <div class="kpi-icon red-bg">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+                      <circle cx="12" cy="19" r="1" fill="currentColor" />
+                    </svg>
+                  </div>
+                  <div class="kpi-label red-text">Occupied</div>
+                  <div class="kpi-value red-text" id="val-occupied">4</div>
+                </div>
+
+                <div class="kpi-card" id="card-ev">
+                  <div class="kpi-icon teal-bg">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                    </svg>
+                  </div>
+                  <div class="kpi-label teal-text">EV Charging</div>
+                  <div class="kpi-value teal-text" id="val-ev">2</div>
+                </div>
+              </div>
+
+              <div class="monitoring-card">
+                <div class="monitoring-header">
+                  <h3>Live Monitoring</h3>
+                  <span class="live-badge">REALTIME</span>
+                </div>
+
+                <div class="zone-row" id="zone-a-row">
+                  <div class="zone-dots">
+                    <span class="z-dot green"></span>
+                    <span class="z-dot red"></span>
+                  </div>
+                  <div class="zone-info">
+                    <strong>Zone A</strong>
+                    <span>·</span>
+                    <span class="green-text" id="zone-a-avail">6 Available</span>
+                    <span>·</span>
+                    <span class="red-text" id="zone-a-occ">2 Occupied</span>
+                  </div>
+                </div>
+
+                <div class="zone-row" id="zone-b-row">
+                  <div class="zone-dots">
+                    <span class="z-dot green"></span>
+                    <span class="z-dot red"></span>
+                  </div>
+                  <div class="zone-info">
+                    <strong>Zone B</strong>
+                    <span>·</span>
+                    <span class="green-text" id="zone-b-avail">4 Available</span>
+                    <span>·</span>
+                    <span class="red-text" id="zone-b-occ">2 Occupied</span>
+                  </div>
+                </div>
+
+                <div class="zone-row" id="ev-station-row">
+                  <div class="zone-dots">
+                    <span class="bolt-mini">⚡</span>
+                  </div>
+                  <div class="zone-info">
+                    <strong>EV Station</strong>
+                    <span>·</span>
+                    <span class="teal-text" id="ev-station-text">2 Charging</span>
+                    <span class="ev-pct-pill" id="ev-avg-pct">64%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="telemetry-card">
+                <div class="telemetry-row">
+                  <span>☀ Solar Carport → EV</span>
+                  <strong id="app-solar-kw">18.4 kW</strong>
+                </div>
+                <div class="telemetry-row">
+                  <span>📐 Efisiensi Lahan</span>
+                  <strong>Carport Terintegrasi (+35%)</strong>
+                </div>
+                <div class="telemetry-row">
+                  <span>📡 Gateway Signal</span>
+                  <strong id="app-gateway-status">Connected · -42 dBm</strong>
+                </div>
+                <div class="event-feed" id="app-event-feed">
+                  <div class="event-item">System ready · 10 slots available</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="app-tab-content hidden" id="app-tab-analytics">
+              <div class="monitoring-card">
+                <h3>Energy &amp; Occupancy Analytics</h3>
+                <div class="metric-bar-group">
+                  <div class="metric-bar-label">
+                    <span>Parking Occupancy</span>
+                    <span id="ana-occ-pct">29%</span>
+                  </div>
+                  <div class="metric-track"><div class="metric-fill red-fill" id="ana-occ-bar" style="width: 29%"></div></div>
+                </div>
+                <div class="metric-bar-group">
+                  <div class="metric-bar-label">
+                    <span>EV Bay 1 Battery</span>
+                    <span id="ana-ev1-pct">62%</span>
+                  </div>
+                  <div class="metric-track"><div class="metric-fill teal-fill" id="ana-ev1-bar" style="width: 62%"></div></div>
+                </div>
+                <div class="metric-bar-group">
+                  <div class="metric-bar-label">
+                    <span>EV Bay 2 Battery</span>
+                    <span id="ana-ev2-pct">78%</span>
+                  </div>
+                  <div class="metric-track"><div class="metric-fill teal-fill" id="ana-ev2-bar" style="width: 78%"></div></div>
+                </div>
+                <div class="metric-bar-group">
+                  <div class="metric-bar-label">
+                    <span>Solar Output</span>
+                    <span id="ana-solar-pct">85%</span>
+                  </div>
+                  <div class="metric-track"><div class="metric-fill amber-fill" id="ana-solar-bar" style="width: 85%"></div></div>
+                </div>
+              </div>
+              <div class="telemetry-card">
+                <h3>Slot Map Quick Status</h3>
+                <div class="mini-slot-grid" id="mini-slot-grid"></div>
+              </div>
+            </div>
+
+            <div class="app-tab-content hidden" id="app-tab-settings">
+              <div class="monitoring-card">
+                <h3>Simulation Settings</h3>
+                <label class="setting-item">
+                  <span>Physics &amp; Car Speed</span>
+                  <input type="range" id="setting-speed" min="0.5" max="2.5" step="0.1" value="1" />
+                </label>
+                <label class="setting-item">
+                  <span>Solar Sunlight Intensity</span>
+                  <input type="range" id="setting-sun" min="0.1" max="1.5" step="0.05" value="1" />
+                </label>
+                <label class="setting-item checkbox-row">
+                  <span>Auto-Send Gateway Telemetry</span>
+                  <input type="checkbox" id="setting-auto-telemetry" checked />
+                </label>
+                <label class="setting-item checkbox-row">
+                  <span>Show Rapier Physics Wireframes</span>
+                  <input type="checkbox" id="setting-debug-physics" />
+                </label>
+              </div>
+            </div>
+
+            <nav class="app-bottom-nav">
+              <button class="nav-btn active" data-tab="home">
+                <span class="nav-icon">🏠</span>
+                <span>Home</span>
+              </button>
+              <button class="nav-btn" data-tab="analytics">
+                <span class="nav-icon">⚙</span>
+                <span>Analytics</span>
+              </button>
+              <button class="nav-btn" data-tab="settings">
+                <span class="nav-icon">🛠</span>
+                <span>Settings</span>
+              </button>
+            </nav>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </body>
+</html>
