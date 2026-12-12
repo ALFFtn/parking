@@ -132,6 +132,8 @@ interface QueuedCar {
   mesh: CarMeshHandle;
   currentZ: number;
   targetSlotId?: string;
+  /** Index bay EV tujuan (mobil listrik yang datang untuk mengisi daya) */
+  evBayIdx?: number;
 }
 
 interface ActiveIncomingCar {
@@ -144,6 +146,7 @@ interface ActiveIncomingCar {
   waypoints: WaypointStep[];
   waypointIdx: number;
   targetSlotId: string;
+  evBayIdx?: number;
   wasInEntApp: boolean;
   wasInEntClr: boolean;
 }
@@ -207,11 +210,41 @@ interface ActiveExitCar {
 interface EvBayHandle {
   idx: number;
   bx: number;
+  /** Mobil EV bawaan scene (ev_1 / ev_2), dipulihkan saat reset */
   evCar: CarMeshHandle;
   cable: THREE.Mesh;
   bolt: THREE.Sprite;
   battGroup: THREE.Group;
   occupied: boolean;
+  /** Mobil yang sedang mengisi daya di bay ini */
+  currentCarId: string | null;
+  currentMesh: CarMeshHandle | null;
+  /** true = moncong menghadap utara (mobil bawaan), false = masuk maju dari jalur */
+  facingNorth: boolean;
+  /** Mobil EV di antrian yang sudah dipesankan bay ini */
+  reservedCarId: string | null;
+  /** Hitung mundur kedatangan EV berikutnya setelah bay kosong */
+  nextArrivalTimer: number;
+  /** Jeda singkat di 100% sebelum mobil cabut kabel */
+  fullHoldTimer: number;
+}
+
+const EV_CHARGE_RATES = [3.2, 2.5]; // % per detik per bay
+const EV_FULL_HOLD_SECONDS = 2.5;
+const EV_NEXT_ARRIVAL_SECONDS = 4.0;
+const EV_ARRIVAL_PRESETS: { type: string; color: number }[] = [
+  { type: 'EV Sedan', color: 0x0ea5e9 },
+  { type: 'EV Crossover', color: 0x14b8a6 },
+  { type: 'EV Hatchback', color: 0x84cc16 },
+  { type: 'EV SUV', color: 0x10b981 },
+  { type: 'EV Compact', color: 0x22d3ee },
+];
+
+function generateEvPreset(index: number): { plate: string; vehicleType: string; color: number } {
+  const region = PLATE_REGIONS[(index * 2 + 1) % PLATE_REGIONS.length];
+  const num = 1000 + ((index * 2311 + 731) % 8999);
+  const style = EV_ARRIVAL_PRESETS[index % EV_ARRIVAL_PRESETS.length];
+  return { plate: `${region} ${num} EV`, vehicleType: style.type, color: style.color };
 }
 
 export interface SceneCallbacks {
@@ -299,6 +332,7 @@ export class SmartParkingScene {
   private evFillMeshes: THREE.Mesh[] = [];
   private evFillMats: THREE.MeshStandardMaterial[] = [];
   private evBays: EvBayHandle[] = [];
+  private evArrivalCounter = 0;
   private activeExitCars: ActiveExitCar[] = [];
 
   // Entrance Queue & Multi-Car Entry
@@ -1151,6 +1185,12 @@ export class SmartParkingScene {
         bolt,
         battGroup,
         occupied: true,
+        currentCarId: evCarId,
+        currentMesh: evCar,
+        facingNorth: true,
+        reservedCarId: null,
+        nextArrivalTimer: 0,
+        fullHoldTimer: 0,
       });
     });
   }
@@ -1486,13 +1526,17 @@ export class SmartParkingScene {
     preferredSlotId?: string,
     dispatchIfIdle = true,
     overrideSpawnZ?: number,
-    silent = false
+    silent = false,
+    evBayIdx?: number
   ): void {
-    const preset = generateVehiclePreset(this.queueCounter);
+    const isEV = evBayIdx !== undefined;
+    const preset = isEV
+      ? generateEvPreset(this.evArrivalCounter++)
+      : generateVehiclePreset(this.queueCounter);
     this.queueCounter++;
     const carId = `queued_${this.queueCounter}`;
 
-    const mesh = createCarMesh(preset.color, false, preset.plate);
+    const mesh = createCarMesh(preset.color, isEV, preset.plate);
     const spawnZ =
       overrideSpawnZ ?? Math.min(-25.5, -16.0 - this.entranceQueue.length * 4.4 - 4.0);
     mesh.group.position.set(-13, 0, spawnZ);
@@ -1508,8 +1552,8 @@ export class SmartParkingScene {
         carId,
         plate: preset.plate,
         vehicleType: preset.vehicleType,
-        slotId: preferredSlotId ?? '',
-        isEV: false,
+        slotId: isEV ? `EV${evBayIdx + 1}` : preferredSlotId ?? '',
+        isEV,
         status: 'ready',
         parkedSeconds: 0,
         entryTimestamp: '--:--:--',
@@ -1525,11 +1569,16 @@ export class SmartParkingScene {
       colorHex: preset.color,
       mesh,
       currentZ: spawnZ,
-      targetSlotId: preferredSlotId,
+      targetSlotId: isEV ? undefined : preferredSlotId,
+      evBayIdx,
     });
 
     this.notifyQueueCount();
-    if (!silent) {
+    if (isEV) {
+      this.callbacks.onLogEvent(
+        `EV ${preset.plate} datang untuk mengisi daya · antri di ENTRANCE menuju EV${evBayIdx + 1}`
+      );
+    } else if (!silent) {
       this.callbacks.onLogEvent(`Antrian masuk +1: ${preset.plate} menunggu di ENTRANCE`);
     }
 
@@ -1554,6 +1603,11 @@ export class SmartParkingScene {
     const next = this.entranceQueue.shift()!;
     this.ensureUnlimitedQueue();
     this.notifyQueueCount();
+
+    if (next.evBayIdx !== undefined) {
+      this.dispatchQueuedEv(next, next.evBayIdx);
+      return;
+    }
 
     // Pick preferred or next available empty slot
     let slot = next.targetSlotId
@@ -1607,6 +1661,111 @@ export class SmartParkingScene {
     };
 
     this.callbacks.onLogEvent(`Antrian masuk: ${next.plate} melaju dari ENTRANCE ke ${slot.config.id}`);
+  }
+
+  /** Mobil EV dari antrian melaju lewat ENTRANCE (dihitung masuk) menuju bay EV yang dipesan */
+  private dispatchQueuedEv(next: QueuedCar, bayIdx: number): void {
+    const bay = this.evBays[bayIdx];
+    if (!bay) return;
+
+    this.manualGateOverride = false;
+    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(-13, 0.55, next.currentZ)
+      .setLinearDamping(3.5)
+      .setAngularDamping(5.0)
+      .enabledRotations(false, true, false);
+    const body = this.world.createRigidBody(bodyDesc);
+    const collider = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.8, 0.5, 1.65).setMass(1200).setFriction(0.05),
+      body
+    );
+
+    const bayId = `EV${bayIdx + 1}`;
+    const rec = this.carRecords.get(next.carId);
+    if (rec) {
+      rec.info.status = 'entering';
+      rec.info.slotId = bayId;
+      rec.info.parkedSeconds = 0;
+      rec.info.chargingKwh = 0;
+      rec.info.entryTimestamp = this.formatNowTime();
+      if (this.selectedCarId === next.carId) {
+        this.callbacks.onSelectedCarUpdate({ ...rec.info });
+      }
+    }
+
+    this.activeIncomingCar = {
+      carId: next.carId,
+      plate: next.plate,
+      vehicleType: next.vehicleType,
+      mesh: next.mesh,
+      body,
+      collider,
+      waypoints: [
+        { pos: new THREE.Vector3(-13, 0, -6.0) },
+        { pos: new THREE.Vector3(-3.0, 0, -6.0) },
+        { pos: new THREE.Vector3(-3.0, 0, 8.5) },
+        { pos: new THREE.Vector3(bay.bx, 0, 8.5) },
+        { pos: new THREE.Vector3(bay.bx, 0, 13.3) },
+      ],
+      waypointIdx: 0,
+      targetSlotId: bayId,
+      evBayIdx: bayIdx,
+      wasInEntApp: false,
+      wasInEntClr: false,
+    };
+
+    this.callbacks.onLogEvent(`Antrian masuk: EV ${next.plate} melaju dari ENTRANCE ke ${bayId}`);
+  }
+
+  /** Mobil EV tiba di bay: colok kabel, baterai mulai terisi, papan slot ikut diperbarui */
+  private dockIncomingEv(inc: ActiveIncomingCar, bayIdx: number): void {
+    const bay = this.evBays[bayIdx];
+    if (!bay) return;
+
+    inc.mesh.group.position.set(bay.bx, 0, 13.3);
+    inc.mesh.group.rotation.set(0, 0, 0);
+    bay.currentCarId = inc.carId;
+    bay.currentMesh = inc.mesh;
+    bay.facingNorth = false;
+    bay.occupied = true;
+    bay.reservedCarId = null;
+    bay.fullHoldTimer = 0;
+    bay.nextArrivalTimer = 0;
+    bay.cable.visible = true;
+    bay.bolt.visible = true;
+    bay.battGroup.visible = true;
+    // Mobil baru datang dengan baterai rendah (sekitar 18 sampai 40%)
+    this.evBatteries[bayIdx] = 18 + Math.random() * 22;
+
+    const rec = this.carRecords.get(inc.carId);
+    if (rec) {
+      rec.info.status = 'parked';
+      rec.info.chargingKwh = 0;
+      if (this.selectedCarId === inc.carId) {
+        this.callbacks.onSelectedCarUpdate({ ...rec.info });
+      }
+    }
+
+    this.spawnWifiPing(new THREE.Vector3(bay.bx, 1.2, 13.3), 0x14b8a6);
+    this.callbacks.onLogEvent(
+      `EV ${inc.plate} colok kabel di EV${bayIdx + 1} · mulai mengisi dari ${Math.round(this.evBatteries[bayIdx])}%`
+    );
+    if (this.autoTelemetry) {
+      this.sendGatewaySignal(() => this.emitTelemetry());
+    } else {
+      this.emitTelemetry();
+    }
+  }
+
+  /** Ada tujuan untuk mobil terdepan di antrian? (slot biasa kosong, atau bay EV yang sudah dipesan) */
+  private queueHeadHasDestination(): boolean {
+    const head = this.entranceQueue[0];
+    if (!head) return false;
+    if (head.evBayIdx !== undefined) {
+      const bay = this.evBays[head.evBayIdx];
+      return !!bay && !bay.occupied && bay.reservedCarId === head.carId;
+    }
+    return this.slotVisuals.some((s) => !s.state.occupied);
   }
 
   public driveCarOut(): void {
@@ -1738,13 +1897,20 @@ export class SmartParkingScene {
     const rec = this.carRecords.get(carId);
     if (!rec || rec.info.status !== 'parked') return;
 
-    // 1. EV Bay car exiting (ev_1 or ev_2)
-    if (carId.startsWith('ev_')) {
-      const evIdx = carId === 'ev_1' ? 0 : 1;
-      const bay = this.evBays[evIdx];
-      if (!bay || !bay.occupied) return;
+    // 1. EV Bay car exiting (mobil bawaan ev_1/ev_2 atau EV yang datang dari antrian)
+    const evBay = this.evBays.find((b) => b.occupied && b.currentCarId === carId);
+    if (evBay && evBay.currentMesh) {
+      const bay = evBay;
+      const evIdx = bay.idx;
+      const evMesh = evBay.currentMesh;
+      const facingNorth = bay.facingNorth;
 
       bay.occupied = false;
+      bay.currentCarId = null;
+      bay.currentMesh = null;
+      bay.fullHoldTimer = 0;
+      bay.nextArrivalTimer = EV_NEXT_ARRIVAL_SECONDS;
+      this.evBatteries[evIdx] = 0;
       bay.cable.visible = false;
       bay.bolt.visible = false;
       bay.battGroup.visible = false;
@@ -1759,7 +1925,10 @@ export class SmartParkingScene {
         .setAngularDamping(5.0)
         .enabledRotations(false, true, false);
       const body = this.world.createRigidBody(bodyDesc);
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+      const q = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        facingNorth ? Math.PI : 0
+      );
       body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
       const collider = this.world.createCollider(
         RAPIER.ColliderDesc.cuboid(0.8, 0.5, 1.65).setMass(1200).setFriction(0.05),
@@ -1768,11 +1937,12 @@ export class SmartParkingScene {
 
       this.activeExitCars.push({
         carId,
-        mesh: bay.evCar,
+        mesh: evMesh,
         body,
         collider,
         waypoints: [
-          { pos: new THREE.Vector3(bay.bx, 0, 8.5), reverse: false },
+          // EV yang masuk maju harus mundur dulu keluar dari bay
+          { pos: new THREE.Vector3(bay.bx, 0, 8.5), reverse: !facingNorth },
           { pos: new THREE.Vector3(-3.0, 0, 8.5), reverse: false },
           { pos: new THREE.Vector3(-3.0, 0, 18.8), reverse: false },
         ],
@@ -1856,10 +2026,23 @@ export class SmartParkingScene {
     );
   }
 
+  private disposeDynamicCar(carId: string, mesh: CarMeshHandle): void {
+    const partSet = new Set(mesh.clickableParts);
+    this.clickableMeshes = this.clickableMeshes.filter((m) => !partSet.has(m));
+    this.layerGroups.car.remove(mesh.group);
+    this.carRecords.delete(carId);
+    if (this.selectedCarId === carId) {
+      this.selectCar(null);
+    }
+  }
+
   public resetAll(): void {
     // Clean up any active exiting dynamic vehicles
     for (const ec of this.activeExitCars) {
       this.world.removeRigidBody(ec.body);
+      if (!ec.carId.startsWith('parked_') && !ec.carId.startsWith('ev_')) {
+        this.disposeDynamicCar(ec.carId, ec.mesh);
+      }
     }
     this.activeExitCars = [];
 
@@ -1928,6 +2111,17 @@ export class SmartParkingScene {
 
     // Restore EV bays
     for (const bay of this.evBays) {
+      // Buang EV dinamis yang sedang mengisi daya, kembalikan mobil EV bawaan
+      const originalId = `ev_${bay.idx + 1}`;
+      if (bay.currentCarId && bay.currentCarId !== originalId && bay.currentMesh) {
+        this.disposeDynamicCar(bay.currentCarId, bay.currentMesh);
+      }
+      bay.currentCarId = originalId;
+      bay.currentMesh = bay.evCar;
+      bay.facingNorth = true;
+      bay.reservedCarId = null;
+      bay.nextArrivalTimer = 0;
+      bay.fullHoldTimer = 0;
       bay.occupied = true;
       bay.cable.visible = true;
       bay.bolt.visible = true;
@@ -1951,6 +2145,7 @@ export class SmartParkingScene {
     this.manualGateOverride = false;
     this.evChargingActive = true;
     this.evBatteries = [62, 78];
+    this.evArrivalCounter = 0;
     this.sunIntensity = 1.0;
     for (const key of Object.keys(this.layerGroups) as LayerId[]) {
       this.setLayerVisible(key, true);
@@ -2465,7 +2660,7 @@ export class SmartParkingScene {
       this.carPhase !== 'driving_in' &&
       !this.activeIncomingCar &&
       this.entranceQueue.length > 0 &&
-      availableCount > 0 &&
+      this.queueHeadHasDestination() &&
       this.queueDispatchTimer <= 0
     ) {
       this.queueDispatchTimer = 0.9;
@@ -2498,7 +2693,13 @@ export class SmartParkingScene {
     if (!inc) return;
 
     if (inc.waypointIdx >= inc.waypoints.length) {
-      const slot = this.slotVisuals.find((s) => s.config.id === inc.targetSlotId);
+      const slot =
+        inc.evBayIdx === undefined
+          ? this.slotVisuals.find((s) => s.config.id === inc.targetSlotId)
+          : undefined;
+      if (inc.evBayIdx !== undefined) {
+        this.dockIncomingEv(inc, inc.evBayIdx);
+      }
       if (slot) {
         slot.state.occupied = true;
         slot.state.lightOverride = null;
@@ -2830,12 +3031,33 @@ export class SmartParkingScene {
       this.evBolts[1].scale.setScalar(0.95 + blinkB * 0.25);
     }
 
-    // Slowly charge EV batteries 0 -> 100% loop smoothly
-    const prevRounded = Math.round(this.evBatteries[0]);
-    this.evBatteries[0] += dt * 3.2;
-    this.evBatteries[1] += dt * 2.5;
-    if (this.evBatteries[0] > 100) this.evBatteries[0] = 28;
-    if (this.evBatteries[1] > 100) this.evBatteries[1] = 35;
+    // Isi baterai tiap bay; begitu 100% mobil cabut kabel & keluar, lalu EV baru datang
+    const prevRounded = this.evBatteries.map((v) => Math.round(v));
+    for (const bay of this.evBays) {
+      const i = bay.idx;
+      if (bay.occupied && bay.currentCarId) {
+        const rec = this.carRecords.get(bay.currentCarId);
+        if (!rec || rec.info.status !== 'parked') continue;
+        if (this.evBatteries[i] < 100) {
+          this.evBatteries[i] = Math.min(100, this.evBatteries[i] + dt * (EV_CHARGE_RATES[i] ?? 2.8));
+          if (this.evBatteries[i] >= 100) {
+            this.callbacks.onLogEvent(`EV ${rec.info.plate} di EV${i + 1} baterai PENUH 100%`);
+          }
+        } else {
+          bay.fullHoldTimer += dt;
+          if (bay.fullHoldTimer >= EV_FULL_HOLD_SECONDS) {
+            bay.fullHoldTimer = 0;
+            this.exitCarById(bay.currentCarId);
+          }
+        }
+      } else if (!bay.occupied && !bay.reservedCarId && bay.nextArrivalTimer > 0) {
+        bay.nextArrivalTimer -= dt;
+        if (bay.nextArrivalTimer <= 0) {
+          bay.nextArrivalTimer = 0;
+          this.queueArrivingEv(bay);
+        }
+      }
+    }
 
     this.evBatteries.forEach((pct, i) => {
       const ratio = THREE.MathUtils.clamp(pct / 100, 0.08, 1);
@@ -2852,8 +3074,17 @@ export class SmartParkingScene {
       }
     });
 
-    if (Math.round(this.evBatteries[0]) !== prevRounded) {
+    if (this.evBatteries.some((v, i) => Math.round(v) !== prevRounded[i])) {
       this.emitTelemetry();
+    }
+  }
+
+  /** EV baru datang ke ENTRANCE dan memesan bay yang kosong */
+  private queueArrivingEv(bay: EvBayHandle): void {
+    this.addQueueCar(undefined, false, undefined, false, bay.idx);
+    const queued = this.entranceQueue[this.entranceQueue.length - 1];
+    if (queued && queued.evBayIdx === bay.idx) {
+      bay.reservedCarId = queued.carId;
     }
   }
 
@@ -2952,7 +3183,7 @@ export class SmartParkingScene {
       for (const [, rec] of this.carRecords) {
         if (rec.info.status === 'parked' || rec.info.status === 'entering') {
           rec.info.parkedSeconds += step;
-          if (rec.info.isEV && this.evChargingActive) {
+          if (rec.info.isEV && this.evChargingActive && rec.info.status === 'parked') {
             rec.info.chargingKwh = Number((rec.info.chargingKwh + 0.02 * step).toFixed(2));
           }
         }
