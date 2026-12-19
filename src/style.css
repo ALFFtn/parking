@@ -1847,14 +1847,24 @@ body {
 /* ------------------------------------------------------------------ */
 /* E-money payment at EXIT gate (simulasi)                             */
 /* ------------------------------------------------------------------ */
-/* Kolom kanan, di bawah panel ANPR, supaya gerbang EXIT di tengah bawah layar tetap terlihat */
-.emoney-panel {
+/* Kolom kanan, di bawah panel ANPR, supaya gerbang di tengah layar tetap terlihat */
+.emoney-stack {
   position: absolute;
   bottom: 56px;
   right: 14px;
   width: 300px;
-  max-height: max(240px, calc(100% - 350px));
+  max-height: max(260px, calc(100% - 350px));
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 13;
+  pointer-events: none;
+}
+
+.emoney-panel {
+  pointer-events: auto;
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(14px);
   border: 1.5px solid rgba(217, 119, 6, 0.45);
@@ -1874,7 +1884,7 @@ body {
 }
 
 /* Jika kartu tiket mobil sedang terbuka di pojok kanan bawah, panel bayar bergeser ke kirinya */
-.car-inspector-card:not(.hidden) ~ .emoney-panel {
+.car-inspector-card:not(.hidden) ~ .emoney-stack {
   right: 306px;
 }
 
@@ -2339,7 +2349,41 @@ body {
   line-height: 1.4;
 }
 
+.emoney-panel.entry {
+  border-color: rgba(37, 99, 235, 0.45);
+}
+
+.em-badge.entry {
+  color: #1e40af;
+  background: #dbeafe;
+}
+
+.em-src {
+  font-style: normal;
+  font-weight: 800;
+  font-size: 8.5px;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 999px;
+}
+
+.em-src.card {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.em-src.anpr {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.em-src.flat {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
 @media print {
+  .emoney-stack,
   .emoney-panel {
     display: none;
   }
