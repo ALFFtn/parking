@@ -1,13 +1,17 @@
+import { calculateParkingFee } from '../types';
+
 /**
- * Simulasi pembayaran kartu e-money (kartu prabayar NFC) di gerbang EXIT.
+ * Simulasi kartu e-money (kartu prabayar NFC): tap masuk di ENTRANCE dan bayar di EXIT.
  *
  * Semua di sini SIMULASI untuk demo: tidak ada koneksi ke bank, tidak ada kriptografi asli,
  * dan angka (saldo, MDR, jadwal settlement) hanya contoh yang masuk akal.
  *
  * Alur yang dimodelkan:
- * 1. Kartu ditempel ke reader (NFC 13,56 MHz, ISO 14443).
+ * 0. Di ENTRANCE, kartu ditempel dan reader menulis data masuk (gerbang + jam) ke chip.
+ * 1. Di EXIT, kartu ditempel ke reader (NFC 13,56 MHz, ISO 14443).
  * 2. Kartu dan SAM (Secure Access Module) milik bank penerbit saling autentikasi.
- * 3. Reader membaca saldo dari chip, lalu memotong tarif LANGSUNG di chip (offline, tanpa internet).
+ * 3. Reader membaca data masuk dan saldo dari chip, menghitung tarif, lalu memotong tarif
+ *    LANGSUNG di chip (offline, tanpa internet) sekaligus menghapus data masuk.
  * 4. SAM membuat MAC (tanda tangan) untuk bukti transaksi, disimpan di gate.
  * 5. Bukti transaksi dikumpulkan jadi batch, di-upload ke server operator lalu ke bank acquirer.
  * 6. Bank memverifikasi MAC, lalu settlement ke rekening operator setelah dipotong MDR.
@@ -37,6 +41,9 @@ export const MDR_RATE = 0.01;
 /** Batas saldo kartu e-money tanpa registrasi (aturan BI): Rp2 juta. */
 export const MAX_UNREGISTERED_BALANCE = 2_000_000;
 export const TERMINAL_ID = 'EXIT-01';
+export const ENTRY_TERMINAL_ID = 'ENTRANCE-01';
+/** Tarif rata jika kartu tanpa data masuk dan plat juga tidak ditemukan di log ANPR. Simulasi. */
+export const NO_ENTRY_FLAT_FEE = 25_000;
 export const TOPUP_AMOUNT = 50_000;
 /** Upload otomatis saat batch mencapai jumlah ini... */
 export const AUTO_UPLOAD_COUNT = 5;
@@ -54,6 +61,15 @@ export interface CardLogEntry {
   time: string;
 }
 
+export interface CardEntryRecord {
+  gate: string;
+  time: string; // jam masuk (jam dinding)
+  ms: number; // waktu masuk (epoch ms), dipakai untuk menghitung durasi
+}
+
+/** Dari mana jam masuk diambil saat keluar */
+export type EntrySource = 'card' | 'anpr' | 'flat';
+
 export interface EmoneyCard {
   uid: string;
   issuer: IssuerId;
@@ -61,6 +77,7 @@ export interface EmoneyCard {
   balance: number;
   counter: number; // penghitung transaksi di chip, naik setiap saldo berubah
   log: CardLogEntry[]; // log transaksi terakhir yang tersimpan di chip (maks 5)
+  entry: CardEntryRecord | null; // data masuk yang ditulis reader ENTRANCE, dihapus saat bayar di EXIT
 }
 
 export type TxStatus = 'pending' | 'uploaded' | 'settled';
@@ -75,6 +92,7 @@ export interface TxRecord {
   last4: string;
   plate: string;
   entryTime: string;
+  entrySource: EntrySource;
   exitTime: string;
   durationSec: number;
   amount: number;
@@ -124,10 +142,12 @@ export interface PaymentSessionView {
   issuer: IssuerId;
   last4: string;
   uid: string;
-  entryTime: string;
+  entryTime: string | null;
+  entryGate: string | null;
+  entrySource: EntrySource | null;
   exitTime: string;
-  durationSec: number;
-  fee: number;
+  durationSec: number | null;
+  fee: number | null;
   feeLabel: string;
   steps: PaymentStepView[];
   status: SessionStatus;
@@ -153,16 +173,52 @@ export interface TerminalView {
   settledNetTotal: number;
   nextLowBalance: boolean;
   nextCardRemoved: boolean;
+  nextNoEntry: boolean;
+  entryLog: EntryLogItem[];
+  insideCount: number; // kartu yang masih membawa data masuk (mobil di dalam)
 }
 
 export interface PaymentRequest {
   carId: string;
   plate: string;
-  entryTime: string;
-  exitTime: string;
-  durationSec: number;
-  fee: number;
-  feeLabel: string;
+  isEV: boolean;
+  chargingKwh: number;
+  /** Jam masuk dari log kamera ANPR ENTRANCE (cadangan jika kartu tidak punya data masuk) */
+  anprEntryMs: number | null;
+}
+
+export interface EntryRequest {
+  carId: string;
+  plate: string;
+}
+
+export type EntryStepId = 'wait' | 'detect' | 'auth' | 'write';
+
+export interface EntryStepView {
+  id: EntryStepId;
+  label: string;
+  detail: string;
+  state: StepState;
+}
+
+export interface EntrySessionView {
+  carId: string;
+  plate: string;
+  issuer: IssuerId;
+  last4: string;
+  steps: EntryStepView[];
+  done: boolean;
+  entryTime: string | null;
+  message: string;
+  queueBehind: number;
+}
+
+export interface EntryLogItem {
+  time: string;
+  plate: string;
+  issuer: IssuerId;
+  last4: string;
+  overwritten: boolean;
 }
 
 export type ReaderVisualState = 'idle' | 'wait' | 'busy' | 'ok' | 'fail';
@@ -176,6 +232,10 @@ export interface TerminalCallbacks {
   onReaderDisplay: (state: ReaderVisualState, line1: string, line2: string) => void;
   /** Scene menganimasikan paket data, lalu memanggil deliver() saat sampai di server */
   onUpload: (txCount: number, deliver: () => void) => void;
+  onEntrySession: (view: EntrySessionView | null) => void;
+  /** Data masuk sudah tertulis di kartu: palang ENTRANCE boleh naik */
+  onEntryDecision: (carId: string) => void;
+  onEntryReaderDisplay: (state: ReaderVisualState, line1: string, line2: string) => void;
 }
 
 const STEP_ORDER: StepId[] = ['wait', 'detect', 'auth', 'read', 'debit', 'sign'];
@@ -184,8 +244,8 @@ const STEP_LABEL: Record<StepId, string> = {
   wait: 'Tempel kartu',
   detect: 'Kartu terdeteksi',
   auth: 'Autentikasi kartu ↔ SAM',
-  read: 'Baca saldo di chip',
-  debit: 'Potong tarif di chip',
+  read: 'Baca data masuk & saldo',
+  debit: 'Potong tarif & hapus data masuk',
   sign: 'SAM tanda tangani transaksi',
 };
 
@@ -199,9 +259,42 @@ const STEP_SECONDS: Record<StepId, number> = {
   sign: 0.45,
 };
 
+const ENTRY_STEP_ORDER: EntryStepId[] = ['wait', 'detect', 'auth', 'write'];
+const ENTRY_STEP_LABEL: Record<EntryStepId, string> = {
+  wait: 'Tempel kartu',
+  detect: 'Kartu terdeteksi',
+  auth: 'Autentikasi kartu ↔ SAM',
+  write: 'Tulis data masuk ke chip',
+};
+const ENTRY_STEP_SECONDS: Record<EntryStepId, number> = {
+  wait: 0.55,
+  detect: 0.35,
+  auth: 0.4,
+  write: 0.45,
+};
+
+interface ActiveEntrySession {
+  req: EntryRequest;
+  card: EmoneyCard;
+  stepIdx: number;
+  stepTimer: number;
+  steps: EntryStepView[];
+  done: boolean;
+  entryTime: string | null;
+  message: string;
+}
+
 interface ActiveSession {
   req: PaymentRequest;
   card: EmoneyCard;
+  exitTime: string;
+  /** Diisi saat langkah "baca": jam masuk, sumbernya, durasi, dan tarif */
+  fee: number | null;
+  feeLabel: string;
+  entryTime: string | null;
+  entryGate: string | null;
+  entrySource: EntrySource | null;
+  durationSec: number | null;
   stepIdx: number;
   stepTimer: number;
   steps: PaymentStepView[];
@@ -263,6 +356,11 @@ function dateStamp(): string {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function clockOf(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
 function rupiah(n: number): string {
   return `Rp ${n.toLocaleString('id-ID')}`;
 }
@@ -284,11 +382,178 @@ export class EmoneyExitTerminal {
   private oldestPendingAge = 0;
   private nextLowBalance = false;
   private nextCardRemoved = false;
+  private nextNoEntry = false;
   private lastViewHideTimer: number | null = null;
 
+  // Reader ENTRANCE (tap masuk)
+  private entrySession: ActiveEntrySession | null = null;
+  private entryQueue: EntryRequest[] = [];
+  private entryHideTimer: number | null = null;
+  private entryLog: EntryLogItem[] = [];
+
   constructor(private cb: TerminalCallbacks) {
-    this.cb.onReaderDisplay('idle', 'TAP KARTU', 'e-money · TapCash · Flazz · BRIZZI');
+    this.cb.onReaderDisplay('idle', 'TAP KARTU', 'bayar parkir di sini');
+    this.cb.onEntryReaderDisplay('idle', 'TAP MASUK', 'tempel kartu e-money');
     this.emitTerminal();
+  }
+
+  // ---------------------------------------------------------------- tap masuk (ENTRANCE)
+
+  /** Mobil berhenti di reader ENTRANCE: kartu ditempel, data masuk ditulis ke chip. */
+  public requestEntry(req: EntryRequest): void {
+    if (this.entrySession && !this.entrySession.done) {
+      if (this.entrySession.req.carId === req.carId) return;
+      this.entryQueue.push(req);
+      return;
+    }
+    this.startEntry(req);
+  }
+
+  /**
+   * Mobil yang sudah parkir sebelum simulasi dimulai: kartunya dianggap sudah tap masuk
+   * `secondsAgo` detik lalu.
+   */
+  public registerParkedCard(carId: string, plate: string, secondsAgo: number): void {
+    const card = this.cardFor(carId, plate);
+    const ms = Date.now() - secondsAgo * 1000;
+    card.entry = { gate: ENTRY_TERMINAL_ID, time: clockOf(ms), ms };
+  }
+
+  /** "Simulasi +1 Jam": jam masuk di kartu digeser mundur supaya durasi ikut bertambah. */
+  public shiftEntryBack(carId: string, seconds: number): void {
+    const card = this.cards.get(carId);
+    if (!card?.entry) return;
+    card.entry.ms -= seconds * 1000;
+    card.entry.time = clockOf(card.entry.ms);
+  }
+
+  public toggleNextNoEntry(): void {
+    this.nextNoEntry = !this.nextNoEntry;
+    this.emitTerminal();
+  }
+
+  private startEntry(req: EntryRequest): void {
+    const card = this.cardFor(req.carId, req.plate);
+    this.entryHideTimer = null;
+    this.entrySession = {
+      req,
+      card,
+      stepIdx: 0,
+      stepTimer: 0,
+      steps: ENTRY_STEP_ORDER.map((id) => ({
+        id,
+        label: ENTRY_STEP_LABEL[id],
+        detail: '',
+        state: (id === 'wait' ? 'active' : 'todo') as StepState,
+      })),
+      done: false,
+      entryTime: null,
+      message: 'Silakan tempel kartu',
+    };
+    this.cb.onEntryReaderDisplay('wait', 'TAP MASUK', 'tempel kartu e-money');
+    this.emitEntry();
+  }
+
+  private updateEntry(dt: number): void {
+    const s = this.entrySession;
+    if (s && !s.done) {
+      s.stepTimer += dt;
+      const id = ENTRY_STEP_ORDER[s.stepIdx];
+      if (s.stepTimer >= ENTRY_STEP_SECONDS[id]) {
+        s.stepTimer = 0;
+        this.completeEntryStep(s, id);
+        s.stepIdx++;
+        if (s.stepIdx >= ENTRY_STEP_ORDER.length) {
+          this.finishEntry(s);
+        } else {
+          s.steps[s.stepIdx].state = 'active';
+          this.emitEntry();
+        }
+      }
+    }
+
+    if (this.entryHideTimer !== null) {
+      this.entryHideTimer -= dt;
+      if (this.entryHideTimer <= 0) {
+        this.entryHideTimer = null;
+        if (this.entryQueue.length > 0) {
+          this.startEntry(this.entryQueue.shift()!);
+        } else {
+          this.entrySession = null;
+          this.cb.onEntrySession(null);
+          this.cb.onEntryReaderDisplay('idle', 'TAP MASUK', 'tempel kartu e-money');
+        }
+      }
+    }
+  }
+
+  private completeEntryStep(s: ActiveEntrySession, id: EntryStepId): void {
+    const step = s.steps[s.stepIdx];
+    const iss = ISSUERS[s.card.issuer];
+    step.state = 'ok';
+    switch (id) {
+      case 'wait':
+        step.detail = `Kartu ${iss.brand} ditempel`;
+        this.cb.onEntryReaderDisplay('busy', 'MEMBACA', 'jangan angkat kartu');
+        break;
+      case 'detect':
+        step.detail = `NFC ISO 14443-A · UID ${s.card.uid}`;
+        break;
+      case 'auth':
+        step.detail = `Mutual auth dengan SAM ${iss.bank} · kunci cocok`;
+        break;
+      case 'write': {
+        const ms = Date.now();
+        const overwritten = s.card.entry !== null;
+        s.card.entry = { gate: ENTRY_TERMINAL_ID, time: clockOf(ms), ms };
+        s.card.counter++;
+        s.entryTime = s.card.entry.time;
+        step.detail = `${ENTRY_TERMINAL_ID} · ${s.card.entry.time}${
+          overwritten ? ' · data masuk lama ditimpa' : ''
+        } · saldo tidak dipotong`;
+        this.entryLog.unshift({
+          time: s.card.entry.time,
+          plate: s.req.plate,
+          issuer: s.card.issuer,
+          last4: s.card.last4,
+          overwritten,
+        });
+        if (this.entryLog.length > 20) this.entryLog.length = 20;
+        if (overwritten) {
+          this.cb.onLog(`Tap masuk: kartu ${s.req.plate} masih punya data masuk lama (belum tap keluar), ditimpa`);
+        }
+        break;
+      }
+    }
+  }
+
+  private finishEntry(s: ActiveEntrySession): void {
+    s.done = true;
+    s.message = 'Data masuk tersimpan di kartu. Palang naik.';
+    this.cb.onEntryReaderDisplay('ok', 'SELAMAT DATANG', `masuk ${s.entryTime}`);
+    this.cb.onLog(
+      `Tap MASUK: ${s.req.plate} ${ISSUERS[s.card.issuer].brand} ••${s.card.last4} · ${ENTRY_TERMINAL_ID} ${s.entryTime} ditulis ke kartu · palang ENTRANCE NAIK`
+    );
+    this.emitEntry();
+    this.entryHideTimer = this.entryQueue.length > 0 ? 0.6 : 3.5;
+    this.cb.onEntryDecision(s.req.carId);
+    this.emitTerminal();
+  }
+
+  private emitEntry(): void {
+    const s = this.entrySession;
+    if (!s) return;
+    this.cb.onEntrySession({
+      carId: s.req.carId,
+      plate: s.req.plate,
+      issuer: s.card.issuer,
+      last4: s.card.last4,
+      steps: s.steps.map((x) => ({ ...x })),
+      done: s.done,
+      entryTime: s.entryTime,
+      message: s.message,
+      queueBehind: this.entryQueue.length,
+    });
   }
 
   // ---------------------------------------------------------------- public API
@@ -304,7 +569,12 @@ export class EmoneyExitTerminal {
   }
 
   public isHolding(carId: string): boolean {
-    return this.session?.req.carId === carId || this.queue.some((q) => q.carId === carId);
+    return (
+      this.session?.req.carId === carId ||
+      this.queue.some((q) => q.carId === carId) ||
+      (this.entrySession?.req.carId === carId && !this.entrySession.done) ||
+      this.entryQueue.some((q) => q.carId === carId)
+    );
   }
 
   public setOnline(online: boolean): void {
@@ -353,8 +623,15 @@ export class EmoneyExitTerminal {
       s.card = this.makeCard(`${s.req.carId}#2`, issuer, 100_000 + (hashString(s.req.carId, 3) % 15) * 10_000);
       this.cards.set(s.req.carId, s.card);
       this.cb.onLog(
-        `E-money: ${s.req.plate} ganti kartu ke ${ISSUERS[issuer].brand} ${ISSUERS[issuer].bank} · tap ulang`
+        `E-money: ${s.req.plate} ganti kartu ke ${ISSUERS[issuer].brand} ${ISSUERS[issuer].bank} (kartu ini tidak punya data masuk) · tap ulang`
       );
+      // Kartu baru: data masuk dibaca ulang, tarif dihitung ulang
+      s.fee = null;
+      s.feeLabel = 'Tarif dihitung setelah kartu dibaca';
+      s.entryTime = null;
+      s.entryGate = null;
+      s.entrySource = null;
+      s.durationSec = null;
     }
     this.restartSession(s);
   }
@@ -376,14 +653,22 @@ export class EmoneyExitTerminal {
     this.oldestPendingAge = 0;
     this.nextLowBalance = false;
     this.nextCardRemoved = false;
+    this.nextNoEntry = false;
     this.lastViewHideTimer = null;
+    this.entrySession = null;
+    this.entryQueue = [];
+    this.entryHideTimer = null;
+    this.entryLog = [];
     this.cb.onSession(null);
-    this.cb.onReaderDisplay('idle', 'TAP KARTU', 'e-money · TapCash · Flazz · BRIZZI');
+    this.cb.onEntrySession(null);
+    this.cb.onReaderDisplay('idle', 'TAP KARTU', 'bayar parkir di sini');
+    this.cb.onEntryReaderDisplay('idle', 'TAP MASUK', 'tempel kartu e-money');
     this.emitTerminal();
   }
 
   /** Dipanggil tiap frame dengan waktu nyata (tidak ikut slider kecepatan). */
   public update(dt: number): void {
+    this.updateEntry(dt);
     this.updateSession(dt);
 
     if (!this.session && this.queueStartDelay > 0) {
@@ -397,7 +682,7 @@ export class EmoneyExitTerminal {
       this.lastViewHideTimer -= dt;
       if (this.lastViewHideTimer <= 0) {
         this.lastViewHideTimer = null;
-        this.cb.onReaderDisplay('idle', 'TAP KARTU', 'e-money · TapCash · Flazz · BRIZZI');
+        this.cb.onReaderDisplay('idle', 'TAP KARTU', 'bayar parkir di sini');
       }
     }
 
@@ -449,26 +734,23 @@ export class EmoneyExitTerminal {
       balance,
       counter: 20 + (h1 % 180),
       log: [],
+      entry: null,
     };
   }
 
-  private cardFor(req: PaymentRequest): EmoneyCard {
-    let card = this.cards.get(req.carId);
+  /** Kartu milik pengemudi (satu per mobil), dibuat saat pertama kali ditempel. */
+  private cardFor(carId: string, plate: string): EmoneyCard {
+    let card = this.cards.get(carId);
     if (!card) {
-      const h = hashString(req.carId + req.plate, 5);
+      const h = hashString(carId + plate, 5);
       const issuer = ISSUER_IDS[h % ISSUER_IDS.length];
       // ±12% pengemudi saldonya tipis; sisanya Rp25.000 sampai Rp250.000
       const low = h % 100 < 12;
       const balance = low
-        ? 1_000 + (hashString(req.plate, 9) % 8) * 500
-        : 25_000 + (hashString(req.plate, 13) % 451) * 500;
-      card = this.makeCard(req.carId + req.plate, issuer, balance);
-      this.cards.set(req.carId, card);
-    }
-    if (this.nextLowBalance) {
-      this.nextLowBalance = false;
-      card.balance = Math.max(500, Math.floor((req.fee - 2_500) / 500) * 500);
-      this.cb.onLog(`Skenario demo: kartu ${req.plate} dibuat bersaldo kurang (${rupiah(card.balance)})`);
+        ? 1_000 + (hashString(plate, 9) % 8) * 500
+        : 25_000 + (hashString(plate, 13) % 451) * 500;
+      card = this.makeCard(carId + plate, issuer, balance);
+      this.cards.set(carId, card);
     }
     return card;
   }
@@ -480,12 +762,26 @@ export class EmoneyExitTerminal {
   }
 
   private startSession(req: PaymentRequest): void {
-    const card = this.cardFor(req);
+    const card = this.cardFor(req.carId, req.plate);
     const failCardRemoval = this.nextCardRemoved;
     if (failCardRemoval) this.nextCardRemoved = false;
+    if (this.nextNoEntry) {
+      this.nextNoEntry = false;
+      card.entry = null;
+      this.cb.onLog(
+        `Skenario demo: kartu ${req.plate} tanpa data masuk (misalnya tap masuk pakai kartu lain)`
+      );
+    }
     this.session = {
       req,
       card,
+      exitTime: nowClock(),
+      fee: null,
+      feeLabel: 'Tarif dihitung setelah kartu dibaca',
+      entryTime: null,
+      entryGate: null,
+      entrySource: null,
+      durationSec: null,
       stepIdx: 0,
       stepTimer: 0,
       steps: this.freshSteps(),
@@ -494,7 +790,7 @@ export class EmoneyExitTerminal {
       balanceAfter: null,
       mac: null,
       txId: null,
-      message: `Tagihan ${rupiah(req.fee)} · silakan tempel kartu`,
+      message: 'Silakan tempel kartu yang dipakai saat masuk',
       autoResolveTimer: null,
       retryTimer: null,
       failCardRemoval,
@@ -503,9 +799,9 @@ export class EmoneyExitTerminal {
     };
     this.lastViewHideTimer = null;
     this.session.steps[0].state = 'active';
-    this.session.steps[0].detail = `Layar reader: ${rupiah(req.fee)}`;
-    this.cb.onReaderDisplay('wait', rupiah(req.fee), 'TEMPEL KARTU');
-    this.cb.onLog(`E-money EXIT: ${req.plate} · tagihan ${rupiah(req.fee)} · menunggu tap kartu`);
+    this.session.steps[0].detail = 'Layar reader: TEMPEL KARTU';
+    this.cb.onReaderDisplay('wait', 'TEMPEL KARTU', 'kartu yang dipakai saat masuk');
+    this.cb.onLog(`E-money EXIT: ${req.plate} berhenti di reader · menunggu tap kartu`);
     this.emitSession();
     this.emitTerminal();
   }
@@ -515,14 +811,14 @@ export class EmoneyExitTerminal {
     s.stepTimer = 0;
     s.steps = this.freshSteps();
     s.steps[0].state = 'active';
-    s.steps[0].detail = `Layar reader: ${rupiah(s.req.fee)}`;
+    s.steps[0].detail = s.fee !== null ? `Layar reader: ${rupiah(s.fee)}` : 'Layar reader: TEMPEL KARTU';
     s.status = 'running';
     s.autoResolveTimer = null;
     s.retryTimer = null;
     s.balanceBefore = null;
     s.balanceAfter = null;
     s.message = 'Tap ulang kartu';
-    this.cb.onReaderDisplay('wait', rupiah(s.req.fee), 'TAP ULANG');
+    this.cb.onReaderDisplay('wait', s.fee !== null ? rupiah(s.fee) : 'TEMPEL KARTU', 'TAP ULANG');
     this.emitSession();
   }
 
@@ -615,23 +911,40 @@ export class EmoneyExitTerminal {
             break;
           }
         }
-        step.detail = `Saldo ${rupiah(card.balance)} · tagihan ${rupiah(s.req.fee)}`;
-        if (card.balance < s.req.fee) {
+        this.computeFare(s);
+        const fee = s.fee!;
+        if (this.nextLowBalance) {
+          this.nextLowBalance = false;
+          card.balance = Math.max(500, Math.floor((fee - 2_500) / 500) * 500);
+          s.balanceBefore = card.balance;
+          this.cb.onLog(`Skenario demo: saldo kartu ${s.req.plate} dibuat kurang (${rupiah(card.balance)})`);
+        }
+        const src =
+          s.entrySource === 'card'
+            ? `Masuk ${s.entryTime} (chip)`
+            : s.entrySource === 'anpr'
+              ? `Tidak ada data masuk di chip · pakai log ANPR plat: masuk ${s.entryTime}`
+              : 'Tidak ada data masuk di chip maupun ANPR · tarif rata';
+        step.detail = `${src} · tarif ${rupiah(fee)} · saldo ${rupiah(card.balance)}`;
+        this.cb.onReaderDisplay('busy', rupiah(fee), `saldo ${rupiah(card.balance)}`);
+        if (card.balance < fee) {
           this.decline(s);
           return false;
         }
         break;
       }
       case 'debit': {
+        const fee = s.fee!;
         const before = card.balance;
         const seq = this.seq + 1;
-        // Tulis saldo baru + log ke chip
-        card.balance = before - s.req.fee;
+        // Tulis saldo baru + log ke chip, sekaligus hapus data masuk (tap keluar)
+        card.balance = before - fee;
         card.counter++;
+        card.entry = null;
         card.log.unshift({
           terminalId: TERMINAL_ID,
           seq,
-          amount: s.req.fee,
+          amount: fee,
           balanceAfter: card.balance,
           counter: card.counter,
           time: nowClock(),
@@ -659,7 +972,7 @@ export class EmoneyExitTerminal {
         this.seq = seq;
         s.balanceAfter = card.balance;
         step.state = 'ok';
-        step.detail = `${rupiah(before)} − ${rupiah(s.req.fee)} = ${rupiah(card.balance)}`;
+        step.detail = `${rupiah(before)} − ${rupiah(fee)} = ${rupiah(card.balance)} · data masuk dihapus`;
         break;
       }
       case 'sign':
@@ -671,16 +984,63 @@ export class EmoneyExitTerminal {
     return true;
   }
 
+  /**
+   * Jam masuk diambil dari chip. Jika kartu tidak punya data masuk (tap masuk pakai kartu lain,
+   * atau tidak tap), sistem mencocokkan plat dengan log kamera ANPR ENTRANCE. Jika itu juga tidak
+   * ada, dikenakan tarif rata.
+   */
+  private computeFare(s: ActiveSession): void {
+    if (s.fee !== null) return; // sudah dihitung pada tap sebelumnya
+    const nowMs = Date.now();
+    let entryMs: number | null = null;
+    if (s.card.entry) {
+      entryMs = s.card.entry.ms;
+      s.entrySource = 'card';
+      s.entryGate = s.card.entry.gate;
+    } else if (s.req.anprEntryMs !== null) {
+      entryMs = s.req.anprEntryMs;
+      s.entrySource = 'anpr';
+      s.entryGate = 'ANPR ENTRANCE';
+    } else {
+      s.entrySource = 'flat';
+      s.entryGate = null;
+    }
+
+    if (entryMs !== null) {
+      const durationSec = Math.max(1, Math.round((nowMs - entryMs) / 1000));
+      const f = calculateParkingFee(durationSec, s.req.isEV, s.req.chargingKwh);
+      s.durationSec = durationSec;
+      s.entryTime = clockOf(entryMs);
+      s.fee = f.totalFee;
+      const parts = [`${f.hoursBilled} jam parkir ${rupiah(f.parkingFee)}`];
+      if (s.req.isEV) parts.push(`EV ${s.req.chargingKwh.toFixed(1)} kWh ${rupiah(f.evFee)}`);
+      s.feeLabel = parts.join(' + ');
+    } else {
+      s.durationSec = null;
+      s.entryTime = null;
+      s.fee = NO_ENTRY_FLAT_FEE;
+      s.feeLabel = 'Tarif rata (tanpa data masuk)';
+    }
+
+    if (s.entrySource !== 'card') {
+      this.cb.onLog(
+        s.entrySource === 'anpr'
+          ? `EXIT: kartu ${s.req.plate} tanpa data masuk · jam masuk diambil dari log ANPR plat (${s.entryTime})`
+          : `EXIT: kartu ${s.req.plate} tanpa data masuk dan plat tidak ada di log ANPR · tarif rata ${rupiah(s.fee)}`
+      );
+    }
+  }
+
   private decline(s: ActiveSession): void {
     const step = s.steps[s.stepIdx + 1];
     step.state = 'fail';
-    step.detail = `Saldo kurang ${rupiah(s.req.fee - s.card.balance)}`;
+    step.detail = `Saldo kurang ${rupiah(s.fee! - s.card.balance)}`;
     s.status = 'declined';
     s.autoResolveTimer = DECLINE_AUTO_RESOLVE_SECONDS;
     s.message = 'Saldo tidak cukup. Palang tetap tertutup.';
     this.cb.onReaderDisplay('fail', 'SALDO KURANG', `saldo ${rupiah(s.card.balance)}`);
     this.cb.onLog(
-      `E-money DITOLAK: ${s.req.plate} saldo ${rupiah(s.card.balance)} < tagihan ${rupiah(s.req.fee)} · palang EXIT tetap TERTUTUP`
+      `E-money DITOLAK: ${s.req.plate} saldo ${rupiah(s.card.balance)} < tagihan ${rupiah(s.fee!)} · palang EXIT tetap TERTUTUP`
     );
     this.cb.onGateDecision(s.req.carId, false);
     this.emitSession();
@@ -690,7 +1050,8 @@ export class EmoneyExitTerminal {
     const card = s.card;
     const seq = s.unconfirmed ? s.unconfirmed.seq : this.seq;
     const counter = s.unconfirmed ? s.unconfirmed.counter : card.counter;
-    const balanceBefore = s.balanceBefore ?? card.balance + s.req.fee;
+    const fee = s.fee!;
+    const balanceBefore = s.balanceBefore ?? card.balance + fee;
     const balanceAfter = s.balanceAfter ?? card.balance;
 
     const base = {
@@ -702,10 +1063,11 @@ export class EmoneyExitTerminal {
       uid: card.uid,
       last4: card.last4,
       plate: s.req.plate,
-      entryTime: s.req.entryTime,
-      exitTime: s.req.exitTime,
-      durationSec: s.req.durationSec,
-      amount: s.req.fee,
+      entryTime: s.entryTime ?? '-',
+      entrySource: s.entrySource ?? 'flat',
+      exitTime: s.exitTime,
+      durationSec: s.durationSec ?? 0,
+      amount: fee,
       balanceBefore,
       balanceAfter,
       cardCounter: counter,
@@ -725,7 +1087,7 @@ export class EmoneyExitTerminal {
       : 'Lunas. Palang naik.';
     this.cb.onReaderDisplay('ok', 'LUNAS', `sisa ${rupiah(balanceAfter)}`);
     this.cb.onLog(
-      `E-money LUNAS: ${s.req.plate} ${ISSUERS[card.issuer].brand} −${rupiah(s.req.fee)} · sisa ${rupiah(balanceAfter)} · MAC ${mac.slice(0, 8)}… · palang EXIT NAIK`
+      `E-money LUNAS: ${s.req.plate} ${ISSUERS[card.issuer].brand} −${rupiah(fee)} · sisa ${rupiah(balanceAfter)} · MAC ${mac.slice(0, 8)}… · palang EXIT NAIK`
     );
     this.emitSession();
 
@@ -863,11 +1225,13 @@ export class EmoneyExitTerminal {
       issuer: s.card.issuer,
       last4: s.card.last4,
       uid: s.card.uid,
-      entryTime: s.req.entryTime,
-      exitTime: s.req.exitTime,
-      durationSec: s.req.durationSec,
-      fee: s.req.fee,
-      feeLabel: s.req.feeLabel,
+      entryTime: s.entryTime,
+      entryGate: s.entryGate,
+      entrySource: s.entrySource,
+      exitTime: s.exitTime,
+      durationSec: s.durationSec,
+      fee: s.fee,
+      feeLabel: s.feeLabel,
       steps: s.steps.map((x) => ({ ...x })),
       status: s.status,
       balanceBefore: s.balanceBefore,
@@ -899,6 +1263,9 @@ export class EmoneyExitTerminal {
       settledNetTotal: this.settledNetTotal,
       nextLowBalance: this.nextLowBalance,
       nextCardRemoved: this.nextCardRemoved,
+      nextNoEntry: this.nextNoEntry,
+      entryLog: this.entryLog.slice(0, 4).map((e) => ({ ...e })),
+      insideCount: [...this.cards.values()].filter((c) => c.entry !== null).length,
     });
   }
 }

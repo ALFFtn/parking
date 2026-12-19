@@ -86,7 +86,7 @@ const BOM: BomGroup[] = [
       },
       {
         name: 'Pembaca kartu RFID / e-money + QRIS',
-        fn: 'Pembayaran tarif di EXIT dan akses kartu member di ENTRANCE',
+        fn: 'Tap masuk (tulis data masuk ke kartu) di ENTRANCE dan bayar tarif di EXIT',
         qty: `${GATE_COUNT} unit`,
         spec: 'NFC 13,56 MHz (ISO 14443 A/B), slot SAM multi-bank (e-money, TapCash, Flazz, BRIZZI), layar tarif, QRIS dinamis, penyimpanan log offline, koneksi Ethernet',
       },
@@ -298,8 +298,9 @@ const FLOWS: { title: string; icon: string; steps: string[] }[] = [
     icon: '➡️',
     steps: [
       'Mobil berhenti di atas loop arming di depan palang ENTRANCE.',
-      'Kamera ANPR membaca plat, server mencatat plat dan jam masuk.',
-      'Server mengirim perintah buka ke gate controller, palang naik.',
+      'Kamera ANPR membaca plat, server mencatat plat dan jam masuk (cadangan jika kartu bermasalah).',
+      'Pengemudi menempel kartu e-money: reader menulis data masuk (gerbang + jam) ke chip, saldo belum dipotong.',
+      'Setelah data masuk tertulis, gate controller membuka palang.',
       'Setelah loop safety kosong, palang turun dan penghitung "Masuk" bertambah 1.',
     ],
   },
@@ -319,7 +320,8 @@ const FLOWS: { title: string; icon: string; steps: string[] }[] = [
     steps: [
       'Mobil mendekati EXIT, sensor IoT gerbang dan loop arming aktif.',
       'Kamera ANPR membaca plat, server menghitung durasi dan tarif (plus kWh untuk EV).',
-      'Pengemudi menempel kartu e-money: kartu dan SAM saling autentikasi, saldo dipotong langsung di chip (offline), lalu SAM menandatangani bukti transaksi.',
+      'Pengemudi menempel kartu yang sama: reader membaca jam masuk dari chip untuk menghitung tarif, memotong saldo langsung di chip (offline), menghapus data masuk, lalu SAM menandatangani bukti transaksi.',
+      'Jika kartu tidak punya data masuk (tap masuk pakai kartu lain), jam masuk diambil dari log ANPR plat; jika itu juga tidak ada, berlaku tarif rata.',
       'Jika saldo kurang, palang tetap tertutup sampai pengemudi top-up atau memakai kartu lain.',
       'Palang naik, lalu turun setelah mobil lewat, dan penghitung "Keluar" bertambah 1.',
       'Bukti transaksi dikumpulkan jadi batch, di-upload ke bank acquirer, diverifikasi, lalu dana masuk ke rekening operator setelah dipotong MDR.',

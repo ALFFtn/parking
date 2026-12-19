@@ -97,6 +97,7 @@ async function bootstrap(): Promise<void> {
     onToggleOnline: (online) => parkingScene.payment.setOnline(online),
     onToggleLowBalance: () => parkingScene.payment.toggleNextLowBalance(),
     onToggleCardRemoved: () => parkingScene.payment.toggleNextCardRemoved(),
+    onToggleNoEntry: () => parkingScene.payment.toggleNextNoEntry(),
   });
 
   const dashboard = new AppDashboard({
@@ -144,6 +145,9 @@ async function bootstrap(): Promise<void> {
     },
     onPaymentSession: (view) => {
       emoneyHud.showSession(view);
+    },
+    onEntrySession: (view) => {
+      emoneyHud.showEntrySession(view);
     },
     onPaymentTerminal: (view) => {
       emoneyHud.updateTerminal(view);

@@ -319,7 +319,7 @@ export function createPaymentReaderCanvas(): HTMLCanvasElement {
 }
 
 /**
- * Layar kecil reader e-money di gerbang EXIT (sisi pengemudi).
+ * Layar kecil reader e-money di gerbang ENTRANCE/EXIT (sisi pengemudi).
  * Warna latar mengikuti status: biru = siap, kuning = tagihan/menunggu tap, ungu = proses,
  * hijau = lunas, merah = ditolak.
  */
@@ -327,7 +327,8 @@ export function drawPaymentReaderScreen(
   canvas: HTMLCanvasElement,
   state: PaymentReaderScreenState,
   line1: string,
-  line2: string
+  line2: string,
+  terminalId = 'EXIT-01'
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -357,7 +358,7 @@ export function drawPaymentReaderScreen(
   ctx.font = '600 20px Inter, system-ui, sans-serif';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT-01', w - 16, 30);
+  ctx.fillText(terminalId, w - 16, 30);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = c.fg;

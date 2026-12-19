@@ -162,7 +162,21 @@
           </div>
         </section>
 
-        <!-- Bottom-Center: Pembayaran e-money di reader EXIT (simulasi) -->
+        <!-- Kanan bawah: tap masuk di ENTRANCE dan bayar e-money di EXIT (simulasi) -->
+        <div class="emoney-stack" id="emoney-stack">
+        <section class="emoney-panel entry hidden" id="emoney-entry-panel" aria-live="polite">
+          <div class="em-header">
+            <span class="em-badge entry">🎫 TAP MASUK · ENTRANCE-01</span>
+            <span class="em-sim">SIMULASI</span>
+            <button class="anpr-close" id="btn-em-entry-close" title="Tutup">×</button>
+          </div>
+          <div class="em-car">
+            <span class="em-plate mono" id="em-entry-plate">B 7742 IOT</span>
+            <span class="em-card" id="em-entry-card">TapCash · BNI · ••4412</span>
+          </div>
+          <ol class="em-steps" id="em-entry-steps"></ol>
+          <div class="em-result" id="em-entry-result"></div>
+        </section>
         <section class="emoney-panel hidden" id="emoney-panel" aria-live="polite">
           <div class="em-header">
             <span class="em-badge">💳 BAYAR E-MONEY · EXIT-01</span>
@@ -174,7 +188,7 @@
             <span class="em-card" id="em-card">TapCash · BNI · ••4412</span>
           </div>
           <div class="em-fare">
-            <div><span>Masuk</span><strong class="mono" id="em-entry">--:--:--</strong></div>
+            <div><span>Masuk <em class="em-src" id="em-entry-src"></em></span><strong class="mono" id="em-entry">--:--:--</strong></div>
             <div><span>Keluar</span><strong class="mono" id="em-exit">--:--:--</strong></div>
             <div><span>Durasi</span><strong class="mono" id="em-duration">--</strong></div>
           </div>
@@ -191,6 +205,7 @@
           </div>
           <div class="em-foot" id="em-foot"></div>
         </section>
+        </div>
 
         <!-- Bottom Legend Bar (matching diagram) -->
         <footer class="legend-bar">
@@ -388,11 +403,21 @@
                   <h3>Terminal EXIT-01</h3>
                   <span class="em-uplink online" id="em-uplink">● ONLINE</span>
                 </div>
-                <p class="em-sub">Reader NFC multi-bank · SAM Mandiri, BNI, BCA, BRI · potong saldo offline di chip</p>
+                <p class="em-sub">Reader NFC multi-bank di ENTRANCE dan EXIT · SAM Mandiri, BNI, BCA, BRI · data masuk dan saldo disimpan di chip</p>
                 <label class="setting-item checkbox-row">
                   <span>Uplink gate ke server (internet)</span>
                   <input type="checkbox" id="em-online-toggle" checked />
                 </label>
+              </div>
+
+              <div class="monitoring-card">
+                <div class="monitoring-header">
+                  <h3>Tap masuk terakhir</h3>
+                  <span class="em-total" id="em-inside">0 kartu di dalam</span>
+                </div>
+                <div class="em-tx-list" id="em-entry-list">
+                  <div class="em-empty">Belum ada mobil yang tap masuk</div>
+                </div>
               </div>
 
               <div class="monitoring-card">
@@ -425,6 +450,7 @@
                 <div class="em-scn">
                   <button class="em-scn-btn" id="btn-em-low">Mobil berikutnya: saldo kurang</button>
                   <button class="em-scn-btn" id="btn-em-removed">Mobil berikutnya: kartu dicabut</button>
+                  <button class="em-scn-btn" id="btn-em-noentry">Mobil berikutnya: kartu tanpa data masuk</button>
                 </div>
                 <p class="em-note">Semua angka simulasi, tanpa koneksi ke bank sungguhan. Contoh acquirer BNI, MDR 1%.</p>
               </div>
