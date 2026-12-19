@@ -68,6 +68,7 @@ export class AppDashboard {
     const tabs: Record<string, HTMLElement | null> = {
       home: document.getElementById('app-tab-home'),
       analytics: document.getElementById('app-tab-analytics'),
+      payment: document.getElementById('app-tab-payment'),
       settings: document.getElementById('app-tab-settings'),
     };
 
