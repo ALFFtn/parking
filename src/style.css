@@ -789,7 +789,7 @@ body {
 /* Bottom Navigation */
 .app-bottom-nav {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   border-top: 1px solid #e2e8f0;
   background: #ffffff;
   margin: 0 -14px;
@@ -1841,5 +1841,506 @@ body {
   .dp-arch-layer {
     box-shadow: none;
     break-inside: avoid;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* E-money payment at EXIT gate (simulasi)                             */
+/* ------------------------------------------------------------------ */
+/* Kolom kanan, di bawah panel ANPR, supaya gerbang EXIT di tengah bawah layar tetap terlihat */
+.emoney-panel {
+  position: absolute;
+  bottom: 56px;
+  right: 14px;
+  width: 300px;
+  max-height: max(240px, calc(100% - 350px));
+  overflow-y: auto;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  border-radius: 16px;
+  padding: 10px 13px 11px;
+  box-shadow: var(--shadow-lg);
+  z-index: 13;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.emoney-panel.hidden {
+  display: none;
+}
+
+/* Jika kartu tiket mobil sedang terbuka di pojok kanan bawah, panel bayar bergeser ke kirinya */
+.car-inspector-card:not(.hidden) ~ .emoney-panel {
+  right: 306px;
+}
+
+.emoney-panel.approved {
+  border-color: rgba(22, 163, 74, 0.65);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.15), var(--shadow-lg);
+}
+
+.emoney-panel.declined {
+  border-color: rgba(220, 38, 38, 0.7);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15), var(--shadow-lg);
+}
+
+.emoney-panel.removed {
+  border-color: rgba(217, 119, 6, 0.8);
+}
+
+.em-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.em-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #92400e;
+  background: #fef3c7;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.em-sim {
+  font-size: 9px;
+  font-weight: 800;
+  color: #64748b;
+  border: 1px dashed #cbd5e1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  margin-right: auto;
+}
+
+.emoney-panel .anpr-close {
+  color: #64748b;
+}
+
+.em-car {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.em-plate {
+  font-size: 15px;
+  font-weight: 800;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+
+.em-card {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #1d4ed8;
+  white-space: nowrap;
+}
+
+.em-fare {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.em-fare > div {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 4px 7px;
+  display: flex;
+  flex-direction: column;
+}
+
+.em-fare span {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.em-fare strong {
+  font-size: 11.5px;
+}
+
+.em-fee-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 6px;
+}
+
+.em-fee-row span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.em-fee-row strong {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.em-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.em-step {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: #94a3b8;
+  line-height: 1.25;
+}
+
+.em-step b {
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.em-step small {
+  display: block;
+  font-size: 10.5px;
+  color: #64748b;
+}
+
+.em-step-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  background: #f1f5f9;
+  color: #94a3b8;
+}
+
+.em-step.active {
+  color: #4f46e5;
+}
+
+.em-step.active .em-step-icon {
+  background: #e0e7ff;
+  color: #4f46e5;
+  animation: em-pulse 0.7s ease-in-out infinite alternate;
+}
+
+.em-step.ok {
+  color: #0f172a;
+}
+
+.em-step.ok .em-step-icon {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.em-step.fail {
+  color: #b91c1c;
+}
+
+.em-step.fail .em-step-icon {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+@keyframes em-pulse {
+  from {
+    transform: scale(0.85);
+  }
+  to {
+    transform: scale(1.1);
+  }
+}
+
+.em-result {
+  font-weight: 800;
+  font-size: 12px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  text-align: center;
+}
+
+.em-result.run {
+  background: #eef2ff;
+  color: #4338ca;
+  font-weight: 700;
+}
+
+.em-result.ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.em-result.fail {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.em-result.warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.em-detail {
+  font-size: 10.5px;
+  color: #475569;
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.em-detail.hidden,
+.em-actions.hidden,
+.em-foot.hidden {
+  display: none;
+}
+
+.em-detail .mono {
+  font-size: 9.5px;
+}
+
+.em-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.em-actions .ghost-btn {
+  flex: 1;
+}
+
+.em-foot {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* --- Tab Bayar di Smart Park IoT App --- */
+.em-uplink {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.em-uplink.online {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.em-uplink.offline {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.em-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+.em-pending {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.em-pending strong {
+  font-size: 18px;
+}
+
+.em-pending span {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.em-wide-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.em-wide-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}
+
+.em-total {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.em-settlement {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.em-set-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #334155;
+  font-weight: 600;
+}
+
+.em-set-row,
+.em-set-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #0f172a;
+}
+
+.em-set-row span:first-child {
+  flex: 1;
+}
+
+.em-set-sum {
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 3px;
+}
+
+.em-set-sum.net b {
+  color: #15803d;
+  font-size: 13px;
+}
+
+.em-route {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.em-route.on-us {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.em-route.kliring {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+.em-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.em-tx-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.em-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.em-tx {
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.em-tx-top,
+.em-tx-bot {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.em-tx-bot {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.em-st {
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.em-st.pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.em-st.uploaded {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+.em-st.settled {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.em-scn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.em-scn-btn {
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 9px;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.em-scn-btn.active {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.em-note {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 7px;
+  line-height: 1.4;
+}
+
+@media print {
+  .emoney-panel {
+    display: none;
   }
 }

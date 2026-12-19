@@ -88,8 +88,7 @@ const BOM: BomGroup[] = [
         name: 'Pembaca kartu RFID / e-money + QRIS',
         fn: 'Pembayaran tarif di EXIT dan akses kartu member di ENTRANCE',
         qty: `${GATE_COUNT} unit`,
-        spec: 'NFC 13,56 MHz (ISO 14443 A/B), layar tarif, QRIS dinamis, koneksi Ethernet',
-        realOnly: true,
+        spec: 'NFC 13,56 MHz (ISO 14443 A/B), slot SAM multi-bank (e-money, TapCash, Flazz, BRIZZI), layar tarif, QRIS dinamis, penyimpanan log offline, koneksi Ethernet',
       },
     ],
   },
@@ -320,8 +319,10 @@ const FLOWS: { title: string; icon: string; steps: string[] }[] = [
     steps: [
       'Mobil mendekati EXIT, sensor IoT gerbang dan loop arming aktif.',
       'Kamera ANPR membaca plat, server menghitung durasi dan tarif (plus kWh untuk EV).',
-      'Pengguna membayar dengan e-money atau QRIS di pembaca EXIT.',
+      'Pengemudi menempel kartu e-money: kartu dan SAM saling autentikasi, saldo dipotong langsung di chip (offline), lalu SAM menandatangani bukti transaksi.',
+      'Jika saldo kurang, palang tetap tertutup sampai pengemudi top-up atau memakai kartu lain.',
       'Palang naik, lalu turun setelah mobil lewat, dan penghitung "Keluar" bertambah 1.',
+      'Bukti transaksi dikumpulkan jadi batch, di-upload ke bank acquirer, diverifikasi, lalu dana masuk ke rekening operator setelah dipotong MDR.',
     ],
   },
 ];

@@ -162,6 +162,36 @@
           </div>
         </section>
 
+        <!-- Bottom-Center: Pembayaran e-money di reader EXIT (simulasi) -->
+        <section class="emoney-panel hidden" id="emoney-panel" aria-live="polite">
+          <div class="em-header">
+            <span class="em-badge">💳 BAYAR E-MONEY · EXIT-01</span>
+            <span class="em-sim">SIMULASI</span>
+            <button class="anpr-close" id="btn-em-close" title="Tutup">×</button>
+          </div>
+          <div class="em-car">
+            <span class="em-plate mono" id="em-plate">B 7742 IOT</span>
+            <span class="em-card" id="em-card">TapCash · BNI · ••4412</span>
+          </div>
+          <div class="em-fare">
+            <div><span>Masuk</span><strong class="mono" id="em-entry">--:--:--</strong></div>
+            <div><span>Keluar</span><strong class="mono" id="em-exit">--:--:--</strong></div>
+            <div><span>Durasi</span><strong class="mono" id="em-duration">--</strong></div>
+          </div>
+          <div class="em-fee-row">
+            <span id="em-fee-label">1 jam parkir</span>
+            <strong id="em-fee">Rp 5.000</strong>
+          </div>
+          <ol class="em-steps" id="em-steps"></ol>
+          <div class="em-result" id="em-result"></div>
+          <div class="em-detail hidden" id="em-detail"></div>
+          <div class="em-actions hidden" id="em-actions">
+            <button class="primary-btn" id="btn-em-topup">Top-up Rp50.000 &amp; tap ulang</button>
+            <button class="ghost-btn" id="btn-em-othercard">Pakai kartu lain</button>
+          </div>
+          <div class="em-foot" id="em-foot"></div>
+        </section>
+
         <!-- Bottom Legend Bar (matching diagram) -->
         <footer class="legend-bar">
           <span class="legend-title">LEGEND:</span>
@@ -352,6 +382,54 @@
               </div>
             </div>
 
+            <div class="app-tab-content hidden" id="app-tab-payment">
+              <div class="monitoring-card">
+                <div class="monitoring-header">
+                  <h3>Terminal EXIT-01</h3>
+                  <span class="em-uplink online" id="em-uplink">● ONLINE</span>
+                </div>
+                <p class="em-sub">Reader NFC multi-bank · SAM Mandiri, BNI, BCA, BRI · potong saldo offline di chip</p>
+                <label class="setting-item checkbox-row">
+                  <span>Uplink gate ke server (internet)</span>
+                  <input type="checkbox" id="em-online-toggle" checked />
+                </label>
+              </div>
+
+              <div class="monitoring-card">
+                <h3>Batch belum di-upload</h3>
+                <div class="em-pending">
+                  <strong id="em-pending-count">0 transaksi</strong>
+                  <span id="em-pending-amount">Rp 0</span>
+                </div>
+                <div class="em-sub" id="em-pending-sub">Upload otomatis tiap 5 transaksi atau 60 detik</div>
+                <button class="primary-btn em-wide-btn" id="btn-em-upload">⬆ Upload batch ke bank</button>
+              </div>
+
+              <div class="monitoring-card">
+                <h3>Settlement terakhir</h3>
+                <div class="em-settlement" id="em-settlement">Belum ada settlement</div>
+              </div>
+
+              <div class="monitoring-card">
+                <div class="monitoring-header">
+                  <h3>Transaksi terakhir</h3>
+                  <span class="em-total" id="em-total">0 tx</span>
+                </div>
+                <div class="em-tx-list" id="em-tx-list">
+                  <div class="em-empty">Belum ada mobil yang bayar di EXIT</div>
+                </div>
+              </div>
+
+              <div class="monitoring-card">
+                <h3>Skenario demo</h3>
+                <div class="em-scn">
+                  <button class="em-scn-btn" id="btn-em-low">Mobil berikutnya: saldo kurang</button>
+                  <button class="em-scn-btn" id="btn-em-removed">Mobil berikutnya: kartu dicabut</button>
+                </div>
+                <p class="em-note">Semua angka simulasi, tanpa koneksi ke bank sungguhan. Contoh acquirer BNI, MDR 1%.</p>
+              </div>
+            </div>
+
             <div class="app-tab-content hidden" id="app-tab-settings">
               <div class="monitoring-card">
                 <h3>Simulation Settings</h3>
@@ -382,6 +460,10 @@
               <button class="nav-btn" data-tab="analytics">
                 <span class="nav-icon">⚙</span>
                 <span>Analytics</span>
+              </button>
+              <button class="nav-btn" data-tab="payment">
+                <span class="nav-icon">💳</span>
+                <span>Bayar</span>
               </button>
               <button class="nav-btn" data-tab="settings">
                 <span class="nav-icon">🛠</span>

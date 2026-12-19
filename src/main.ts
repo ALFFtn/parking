@@ -8,6 +8,7 @@ import { LayerPanel } from './ui/layerPanel';
 import { CarAndScannerHud } from './ui/carAndScannerHud';
 import { GateCounterHud } from './ui/gateCounterHud';
 import { DesignPage } from './ui/designPage';
+import { EmoneyHud } from './ui/emoneyHud';
 import { LayerId } from './types';
 
 interface CameraPreset {
@@ -89,6 +90,15 @@ async function bootstrap(): Promise<void> {
 
   const gateCounter = new GateCounterHud();
 
+  const emoneyHud = new EmoneyHud({
+    onTopUp: () => parkingScene.payment.resolveDecline('topup'),
+    onOtherCard: () => parkingScene.payment.resolveDecline('othercard'),
+    onUploadNow: () => parkingScene.payment.uploadNow(),
+    onToggleOnline: (online) => parkingScene.payment.setOnline(online),
+    onToggleLowBalance: () => parkingScene.payment.toggleNextLowBalance(),
+    onToggleCardRemoved: () => parkingScene.payment.toggleNextCardRemoved(),
+  });
+
   const dashboard = new AppDashboard({
     onSpeedChange: (v) => parkingScene.setSpeedMultiplier(v),
     onSunChange: (v) => parkingScene.setSunIntensity(v),
@@ -131,6 +141,12 @@ async function bootstrap(): Promise<void> {
     },
     onGateCounterChange: (snapshot) => {
       gateCounter.update(snapshot);
+    },
+    onPaymentSession: (view) => {
+      emoneyHud.showSession(view);
+    },
+    onPaymentTerminal: (view) => {
+      emoneyHud.updateTerminal(view);
     },
   });
 

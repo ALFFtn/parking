@@ -308,3 +308,73 @@ export function drawSlotAvailabilityBoard(
     ctx.fillText(String(chip.value), x0 + chipW - 16, 301);
   });
 }
+
+export type PaymentReaderScreenState = 'idle' | 'wait' | 'busy' | 'ok' | 'fail';
+
+export function createPaymentReaderCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 220;
+  return canvas;
+}
+
+/**
+ * Layar kecil reader e-money di gerbang EXIT (sisi pengemudi).
+ * Warna latar mengikuti status: biru = siap, kuning = tagihan/menunggu tap, ungu = proses,
+ * hijau = lunas, merah = ditolak.
+ */
+export function drawPaymentReaderScreen(
+  canvas: HTMLCanvasElement,
+  state: PaymentReaderScreenState,
+  line1: string,
+  line2: string
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const palette: Record<PaymentReaderScreenState, { bg: string; fg: string; sub: string }> = {
+    idle: { bg: '#0b1b33', fg: '#7dd3fc', sub: '#94a3b8' },
+    wait: { bg: '#2a1f05', fg: '#fde047', sub: '#fef3c7' },
+    busy: { bg: '#1e1b4b', fg: '#c4b5fd', sub: '#e0e7ff' },
+    ok: { bg: '#052e16', fg: '#4ade80', sub: '#dcfce7' },
+    fail: { bg: '#3b0a0a', fg: '#f87171', sub: '#fee2e2' },
+  };
+  const c = palette[state];
+  ctx.fillStyle = c.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Logo NFC sederhana (tiga busur)
+  ctx.strokeStyle = c.fg;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.arc(34, 44, 10 + i * 11, -Math.PI / 4, Math.PI / 4);
+    ctx.stroke();
+  }
+  ctx.fillStyle = c.sub;
+  ctx.font = '600 20px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('EXIT-01', w - 16, 30);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = c.fg;
+  let size = 50;
+  ctx.font = `800 ${size}px Inter, system-ui, sans-serif`;
+  while (ctx.measureText(line1).width > w - 28 && size > 26) {
+    size -= 2;
+    ctx.font = `800 ${size}px Inter, system-ui, sans-serif`;
+  }
+  ctx.fillText(line1, w / 2, 118);
+
+  ctx.fillStyle = c.sub;
+  let subSize = 24;
+  ctx.font = `600 ${subSize}px Inter, system-ui, sans-serif`;
+  while (ctx.measureText(line2).width > w - 24 && subSize > 13) {
+    subSize -= 1;
+    ctx.font = `600 ${subSize}px Inter, system-ui, sans-serif`;
+  }
+  ctx.fillText(line2, w / 2, 176);
+}

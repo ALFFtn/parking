@@ -9,7 +9,15 @@ import {
   createSignTexture,
   createSolarPanelTexture,
   createWifiIconTexture,
+  createPaymentReaderCanvas,
+  drawPaymentReaderScreen,
 } from './textures';
+import {
+  EmoneyExitTerminal,
+  PaymentSessionView,
+  ReaderVisualState,
+  TerminalView,
+} from '../payment/emoneyTerminal';
 import {
   GateCounterEvent,
   GateCounterSnapshot,
@@ -256,6 +264,8 @@ export interface SceneCallbacks {
   onSelectedCarUpdate: (car: ParkedCarInfo | null) => void;
   onQueueCountChange: (count: number) => void;
   onGateCounterChange: (snapshot: GateCounterSnapshot) => void;
+  onPaymentSession: (view: PaymentSessionView | null) => void;
+  onPaymentTerminal: (view: TerminalView) => void;
 }
 
 export type CarPhase = 'ready' | 'driving_in' | 'parked' | 'driving_out' | 'exited';
@@ -303,6 +313,17 @@ export class SmartParkingScene {
   private wasInEntApproach = false;
   private wasInExitApproach = false;
   private manualGateOverride = false;
+
+  // E-money payment at the EXIT gate: a car waits at the reader until its tap is approved
+  public payment!: EmoneyExitTerminal;
+  private paymentHolds = new Set<string>(); // mobil yang ditahan di reader sampai lunas
+  private exitPassIds = new Set<string>(); // mobil yang sudah lunas dan boleh lewat palang
+  private exitLaneYielding = new Set<string>(); // mobil yang antre di belakang mobil yang sedang bayar
+  private readerCanvas!: HTMLCanvasElement;
+  private readerTexture!: THREE.CanvasTexture;
+  private readerLedMat!: THREE.MeshStandardMaterial;
+  private readerPos = new THREE.Vector3(-4.75, 1.35, 9.9);
+  private readerState: ReaderVisualState = 'idle';
 
   // Gate entry/exit vehicle counter (counted when a car fully clears the gate sensor zone)
   private gateEnteredCount = 0;
@@ -404,6 +425,7 @@ export class SmartParkingScene {
     this.buildSelectionRing();
     this.buildDebugWireframe();
     this.gateBaselineInside = this.computeBaselineInside();
+    this.setupPaymentTerminal();
     this.ensureUnlimitedQueue(true);
     this.emitTelemetry();
     this.emitGateCounter();
@@ -670,6 +692,7 @@ export class SmartParkingScene {
     this.exitScanBeam = createAnprScanner(-3, 12.6, 0xf87171);
 
     this.buildSlotAvailabilityBoard(postMat);
+    this.buildExitPaymentReader(postMat);
 
     // Rapier Gate Passage Zone Sensors (open on approach, close IMMEDIATELY once rear bumper clears gate!)
     // Entrance Gate is at Z = -11.0; Zone covers Z = -14.1 .. -10.7
@@ -781,6 +804,202 @@ export class SmartParkingScene {
         ? `Gate Counter: MASUK +1 (${plate}) · Total masuk ${snap.entered} · Di dalam ${snap.inside}`
         : `Gate Counter: KELUAR +1 (${plate}) · Total keluar ${snap.exited} · Di dalam ${snap.inside}`
     );
+  }
+
+  // ------------------------------------------------------------------ E-money EXIT payment
+
+  private setupPaymentTerminal(): void {
+    this.payment = new EmoneyExitTerminal({
+      onSession: (view) => this.callbacks.onPaymentSession(view),
+      onTerminal: (view) => this.callbacks.onPaymentTerminal(view),
+      onLog: (msg) => this.callbacks.onLogEvent(msg),
+      onGateDecision: (carId, approved) => {
+        if (!approved) return; // saldo kurang: mobil tetap ditahan, palang tetap tertutup
+        this.paymentHolds.delete(carId);
+        this.exitPassIds.add(carId);
+        this.exitGateOpen = true;
+      },
+      onReaderDisplay: (state, line1, line2) => this.setReaderDisplay(state, line1, line2),
+      onUpload: (_count, deliver) => {
+        // Reader EXIT -> gateway (LAN/MQTT) -> server operator & bank acquirer
+        const from = this.readerPos.clone().setY(1.9);
+        this.spawnPacket(from, this.gatewayPos, 0xf59e0b, 1.5, () => {
+          this.spawnPacket(this.gatewayPos, this.appTargetPos, 0x16a34a, 1.3, deliver);
+        });
+      },
+    });
+  }
+
+  /** Mobil berhenti di reader EXIT dan tagihan dikirim ke terminal e-money. */
+  private requestExitPayment(carId: string, info: ParkedCarInfo): void {
+    if (this.paymentHolds.has(carId) || this.exitPassIds.has(carId)) return;
+    const fee = calculateParkingFee(info.parkedSeconds, info.isEV, info.chargingKwh);
+    const parts = [`${fee.hoursBilled} jam parkir ${formatRupiah(fee.parkingFee)}`];
+    if (info.isEV) parts.push(`EV ${info.chargingKwh.toFixed(1)} kWh ${formatRupiah(fee.evFee)}`);
+    this.paymentHolds.add(carId);
+    this.payment.requestPayment({
+      carId,
+      plate: info.plate,
+      // Jam masuk dihitung mundur dari durasi supaya konsisten dengan "Simulasi +1 Jam"
+      entryTime: this.computePastTimestamp(info.parkedSeconds),
+      exitTime: this.formatNowTime(),
+      durationSec: info.parkedSeconds,
+      fee: fee.totalFee,
+      feeLabel: parts.join(' + '),
+    });
+  }
+
+  /** Mobil yang sudah lunas melewati palang: palang turun jika tidak ada mobil lunas lain. */
+  private releaseExitPass(carId: string): void {
+    this.exitPassIds.delete(carId);
+    this.paymentHolds.delete(carId);
+    this.exitGateOpen = this.exitPassIds.size > 0;
+  }
+
+  private isHeldAtExit(carId: string): boolean {
+    if (this.paymentHolds.has(carId) || this.exitLaneYielding.has(carId)) return true;
+    // Sudah lunas: tunggu sebentar sampai palang cukup terangkat
+    return this.exitPassIds.has(carId) && this.exitGateAngle < 0.9;
+  }
+
+  /**
+   * Mobil yang menuju EXIT berhenti jika di depannya (searah tujuan waypoint) ada mobil
+   * yang sedang bayar atau ikut antre, supaya tidak menabrak mobil di reader.
+   */
+  private updateExitLaneQueue(): void {
+    const movers: { id: string; pos: RAPIER.Vector; target: THREE.Vector3 }[] = [];
+    if (this.carPhase === 'driving_out' && this.waypointIdx < this.waypoints.length) {
+      movers.push({
+        id: 'hero',
+        pos: this.heroCarBody.translation(),
+        target: this.waypoints[this.waypointIdx].pos,
+      });
+    }
+    for (const ec of this.activeExitCars) {
+      if (ec.waypointIdx >= ec.waypoints.length) continue;
+      movers.push({ id: ec.carId, pos: ec.body.translation(), target: ec.waypoints[ec.waypointIdx].pos });
+    }
+
+    const stopped = new Map<string, RAPIER.Vector>();
+    for (const m of movers) {
+      if (this.paymentHolds.has(m.id)) stopped.set(m.id, m.pos);
+    }
+    if (stopped.size === 0) {
+      this.exitLaneYielding.clear();
+      return;
+    }
+
+    const next = new Set<string>();
+    // Beberapa putaran supaya antrean merambat ke belakang (mobil ke-3 berhenti di belakang mobil ke-2)
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = false;
+      for (const m of movers) {
+        if (stopped.has(m.id)) continue;
+        const tx = m.target.x - m.pos.x;
+        const tz = m.target.z - m.pos.z;
+        const tl = Math.hypot(tx, tz);
+        if (tl < 0.01) continue;
+        for (const p of stopped.values()) {
+          const dx = p.x - m.pos.x;
+          const dz = p.z - m.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 5.2 || d < 0.01) continue;
+          const dot = (dx * tx + dz * tz) / (d * tl);
+          if (dot > 0.35) {
+            next.add(m.id);
+            stopped.set(m.id, m.pos);
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+    this.exitLaneYielding = next;
+  }
+
+  private buildExitPaymentReader(postMat: THREE.Material): void {
+    const g = new THREE.Group();
+    g.position.set(this.readerPos.x, 0, this.readerPos.z);
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.5), postMat);
+    base.position.set(0, 0.06, 0);
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), postMat);
+    pole.position.set(0, 0.6, 0);
+    pole.castShadow = true;
+
+    // Kepala reader miring ke arah jendela pengemudi (+X, setir kanan)
+    const head = new THREE.Group();
+    head.position.set(0.08, 1.3, 0);
+    head.rotation.z = 0.28;
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.62, 0.78),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.3 })
+    );
+    housing.castShadow = true;
+
+    this.readerCanvas = createPaymentReaderCanvas();
+    this.readerTexture = new THREE.CanvasTexture(this.readerCanvas);
+    this.readerTexture.colorSpace = THREE.SRGBColorSpace;
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.7, 0.48),
+      new THREE.MeshBasicMaterial({ map: this.readerTexture })
+    );
+    screen.rotation.y = Math.PI / 2;
+    screen.position.set(0.085, 0.04, 0);
+
+    this.readerLedMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.8,
+    });
+    const tapPad = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.5), this.readerLedMat);
+    tapPad.position.set(0.09, -0.26, 0);
+
+    head.add(housing, screen, tapPad);
+
+    const signTex = createSignTexture('TAP E-MONEY', {
+      bg: '#ffffff',
+      fg: '#0f172a',
+      border: '#f59e0b',
+      fontSize: 52,
+    });
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 0.42),
+      new THREE.MeshBasicMaterial({ map: signTex })
+    );
+    sign.rotation.x = -Math.PI / 2;
+    sign.position.set(0.55, 0.08, 0);
+    sign.rotation.z = Math.PI / 2;
+
+    g.add(base, pole, head, sign);
+    this.layerGroups.gate.add(g);
+  }
+
+  private setReaderDisplay(state: ReaderVisualState, line1: string, line2: string): void {
+    this.readerState = state;
+    if (!this.readerCanvas) return;
+    drawPaymentReaderScreen(this.readerCanvas, state, line1, line2);
+    this.readerTexture.needsUpdate = true;
+    const color = {
+      idle: 0x38bdf8,
+      wait: 0xfacc15,
+      busy: 0xa78bfa,
+      ok: 0x22c55e,
+      fail: 0xef4444,
+    }[state];
+    this.readerLedMat.color.setHex(color);
+    this.readerLedMat.emissive.setHex(color);
+    if (state === 'busy' || state === 'ok' || state === 'fail') {
+      this.spawnWifiPing(this.readerPos, color, 0.25);
+    }
+  }
+
+  private updateReaderLed(): void {
+    if (!this.readerLedMat) return;
+    const s = this.readerState;
+    const speed = s === 'wait' ? 6 : s === 'busy' ? 14 : s === 'fail' ? 9 : 2;
+    this.readerLedMat.emissiveIntensity = 0.7 + 0.8 * Math.abs(Math.sin(this.elapsed * speed));
   }
 
   private resetGateCounter(): void {
@@ -2143,6 +2362,10 @@ export class SmartParkingScene {
     this.entranceGateOpen = false;
     this.exitGateOpen = false;
     this.manualGateOverride = false;
+    this.paymentHolds.clear();
+    this.exitPassIds.clear();
+    this.exitLaneYielding.clear();
+    this.payment.reset();
     this.evChargingActive = true;
     this.evBatteries = [62, 78];
     this.evArrivalCounter = 0;
@@ -2279,6 +2502,9 @@ export class SmartParkingScene {
     this.updateSolarSunlight(dtRaw);
     this.updateCarTimersAndScanners(dtRaw);
     this.updateSlotBoardFlash(dtRaw);
+    this.payment.update(dtRaw);
+    this.updateExitLaneQueue();
+    this.updateReaderLed();
 
     this.ambientPingTimer += dtRaw;
     if (this.ambientPingTimer > 3.2) {
@@ -2323,6 +2549,13 @@ export class SmartParkingScene {
         this.callbacks.onCarStateChange('exited');
         this.notifyQueueCount();
       }
+      return;
+    }
+
+    if (this.carPhase === 'driving_out' && this.isHeldAtExit('hero')) {
+      const v = this.heroCarBody.linvel();
+      this.heroCarBody.setLinvel({ x: 0, y: v.y, z: 0 }, true);
+      this.heroCarBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
       return;
     }
 
@@ -2440,12 +2673,12 @@ export class SmartParkingScene {
       this.world.intersectionPair(this.heroCarCollider, this.exitApproachSensor);
     if (inExtZone && !this.wasInExitApproach) {
       this.spawnWifiPing(this.exitSensorPos(), 0xf87171);
-      this.exitGateOpen = true;
       this.exitScanTimer = 1.65;
       const heroRec = this.carRecords.get('hero');
       const nowStr = this.formatNowTime();
       if (heroRec) {
         const fee = calculateParkingFee(heroRec.info.parkedSeconds, false, 0);
+        this.requestExitPayment('hero', heroRec.info);
         this.callbacks.onPlateScan({
           direction: 'EXIT',
           plate: heroRec.info.plate,
@@ -2462,7 +2695,7 @@ export class SmartParkingScene {
       }
     }
     if (!inExtZone && this.wasInExitApproach && this.carPhase === 'driving_out') {
-      this.exitGateOpen = false;
+      this.releaseExitPass('hero');
       this.callbacks.onLogEvent('Mobil melewati EXIT · Palang Exit langsung TERTUTUP');
       this.recordGatePass('OUT', this.carRecords.get('hero')?.info.plate ?? 'B 7742 IOT');
     }
@@ -2514,10 +2747,10 @@ export class SmartParkingScene {
       const inExt = this.world.intersectionPair(ec.collider, this.exitApproachSensor);
       if (inExt && !ec.wasInExitApp) {
         this.spawnWifiPing(this.exitSensorPos(), 0xf87171);
-        this.exitGateOpen = true;
         this.exitScanTimer = 1.65;
         const rec = this.carRecords.get(ec.carId);
         if (rec) {
+          this.requestExitPayment(ec.carId, rec.info);
           const fee = calculateParkingFee(
             rec.info.parkedSeconds,
             rec.info.isEV,
@@ -2539,7 +2772,7 @@ export class SmartParkingScene {
         }
       }
       if (!inExt && ec.wasInExitApp) {
-        this.exitGateOpen = false;
+        this.releaseExitPass(ec.carId);
         this.callbacks.onLogEvent(`Mobil ${ec.slotId} melewati EXIT · Palang Exit langsung TERTUTUP`);
         this.recordGatePass('OUT', this.carRecords.get(ec.carId)?.info.plate ?? ec.slotId);
       }
@@ -2804,6 +3037,13 @@ export class SmartParkingScene {
           this.carRecords.delete(ec.carId);
         }
         this.activeExitCars.splice(i, 1);
+        continue;
+      }
+
+      if (this.isHeldAtExit(ec.carId)) {
+        const v = ec.body.linvel();
+        ec.body.setLinvel({ x: 0, y: v.y, z: 0 }, true);
+        ec.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
         continue;
       }
 
